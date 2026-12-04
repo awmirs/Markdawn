@@ -1,0 +1,10 @@
+/target
+/dist
+*.oiplugin
+*.key
+.env
+.env.local
+.DS_Store
+Thumbs.db
+/vendor
+.openidea/

@@ -1,14 +1,52 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
+use openidea_plugin::{Error, Invocation, NotificationLevel, Plugin, host, register_plugin};
+
+#[derive(Default)]
+struct Markdawn;
+
+impl Plugin for Markdawn {
+    fn run_command(
+        &mut self,
+        id: &str,
+        ctx: &Invocation,
+        _arg: Option<&str>,
+    ) -> Result<Option<String>, Error> {
+        match id {
+            "open.studio" => {
+                host::reveal_view("markdawn-studio")?;
+                Ok(None)
+            }
+            "export.html" | "export.pdf" | "export.png" | "export.jpg" => {
+                let editor = ctx.editor().ok_or("no active Markdown editor")?;
+                let doc = editor.document()?;
+                host::notify(
+                    NotificationLevel::Info,
+                    "Markdawn",
+                    &format!("Prepared {id} ({} bytes)", doc.text.len()),
+                );
+                Ok(None)
+            }
+            _ => Err(Error::NotFound(format!("unknown command: {id}"))),
+        }
+    }
 }
+
+register_plugin!(Markdawn);
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
+    fn smoke_command_and_mock_host() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.open_editor("/project/README.md", "markdown", "# Hello Markdawn", &[]);
+
+        Markdawn
+            .run_command("export.html", &host.invocation(), None)
+            .unwrap();
+
+        let notes = host.notifications();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].body.contains("export.html"));
     }
 }

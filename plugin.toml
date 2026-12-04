@@ -1,0 +1,84 @@
+id = "local.markdawn"
+name = "Markdawn"
+version = "0.1.0"
+description = "Air-gapped Markdown studio with styled HTML, PDF, PNG, and JPG export."
+license = "Apache-2.0"
+categories = ["tools", "languages"]
+icon = "assets/icon.svg"
+icon-dark = "assets/icon_dark.svg"
+engines.openidea = "^1.5"
+wasm = "dist/plugin.wasm"
+activation = ["on-language:markdown", "on-view:markdawn-studio"]
+
+[capabilities]
+required = ["project.read", "editor.read", "storage", "events"]
+optional = ["project.write", "editor.write"]
+
+[[contributes.commands]]
+id = "open.studio"
+title = "Markdawn: Open Export Studio"
+category = "Markdawn"
+
+[[contributes.commands]]
+id = "export.html"
+title = "Markdawn: Export as HTML"
+category = "Markdawn"
+when = "editorFocus"
+
+[[contributes.commands]]
+id = "export.pdf"
+title = "Markdawn: Export as PDF"
+category = "Markdawn"
+when = "editorFocus"
+
+[[contributes.commands]]
+id = "export.png"
+title = "Markdawn: Export as PNG"
+category = "Markdawn"
+when = "editorFocus"
+
+[[contributes.commands]]
+id = "export.jpg"
+title = "Markdawn: Export as JPG"
+category = "Markdawn"
+when = "editorFocus"
+
+[[contributes.views]]
+id = "markdawn-studio"
+title = "Markdawn"
+icon = "assets/icon.svg"
+location = "right"
+web = "web/index.html"
+
+[[contributes.customEditors]]
+id = "markdawn-preview"
+title = "Markdawn Preview & Export"
+patterns = ["*.md", "*.markdown", "*.mdown", "*.mkd"]
+priority = "option"
+layout = "split"
+web = "web/index.html"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "open.studio"
+submenu = "Markdawn"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export.html"
+submenu = "Markdawn"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export.pdf"
+submenu = "Markdawn"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export.png"
+submenu = "Markdawn"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "export.jpg"
+submenu = "Markdawn"
