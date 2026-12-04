@@ -1,5 +1,8 @@
 use markdawn_ast::parse;
+use markdawn_font::FontSet;
 use markdawn_html::{NoopAssetResolver, infer_document_title, render_standalone_html};
+use markdawn_layout::{NoopImageProvider, layout_document};
+use markdawn_pdf::render_pdf;
 use markdawn_style::{DocumentStyle, TemplateVars};
 use openidea_plugin::{Error, Invocation, NotificationLevel, Plugin, host, register_plugin};
 
@@ -51,7 +54,45 @@ impl Plugin for Markdawn {
                 );
                 Ok(None)
             }
-            "export.pdf" | "export.png" | "export.jpg" => {
+            "export.pdf" => {
+                let editor = ctx.editor().ok_or("no active Markdown editor")?;
+                let doc = editor.document()?;
+                let parsed = parse(&doc.text);
+                let mut style = DocumentStyle::default();
+                if let Some(ref fm) = parsed.front_matter {
+                    style.apply_front_matter(fm);
+                }
+                let vars = TemplateVars {
+                    title: infer_document_title(&parsed, "document"),
+                    author: parsed
+                    .front_matter
+                    .as_ref()
+                    .and_then(|fm| fm.author.clone())
+                    .unwrap_or_default(),
+                    date: parsed
+                    .front_matter
+                    .as_ref()
+                    .and_then(|fm| fm.date.clone())
+                    .unwrap_or_default(),
+                    filename: "document.md".to_string(),
+                    page: 1,
+                    pages: 1,
+                };
+                let fonts = FontSet::standard_sans();
+                let paged = layout_document(&parsed, &style, &fonts, &vars, &NoopImageProvider);
+                let pdf_bytes = render_pdf(&paged, &fonts).map_err(Error::Failed)?;
+                host::notify(
+                    NotificationLevel::Info,
+                    "Markdawn",
+                    &format!(
+                        "Generated PDF ({} pages, {} bytes)",
+                        paged.pages.len(),
+                        pdf_bytes.len()
+                    ),
+                );
+                Ok(None)
+            }
+            "export.png" | "export.jpg" => {
                 let editor = ctx.editor().ok_or("no active Markdown editor")?;
                 let doc = editor.document()?;
                 let parsed = parse(&doc.text);
@@ -89,5 +130,19 @@ mod tests {
         let notes = host.notifications();
         assert_eq!(notes.len(), 1);
         assert!(notes[0].body.contains("Generated HTML5"));
+    }
+
+    #[test]
+    fn smoke_pdf_command() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.open_editor("/project/SPEC.md", "markdown", "# PDF Spec\n\nHello!", &[]);
+
+        Markdawn
+            .run_command("export.pdf", &host.invocation(), None)
+            .unwrap();
+
+        let notes = host.notifications();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].body.contains("Generated PDF"));
     }
 }
