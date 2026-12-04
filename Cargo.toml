@@ -6,7 +6,7 @@ license = "Apache-2.0"
 edition = "2024"
 
 [workspace]
-members = ["."]
+members = [".", "crates/markdawn-ast"]
 resolver = "2"
 
 [lib]
@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 # Online SDK tag (v0.1.56). For completely air-gapped dev against a local checkout of l0ng-ai/openidea, use:
 # openidea-plugin = { path = "../openidea/sdk/rust/openidea-plugin" }
+markdawn-ast = { path = "crates/markdawn-ast" }
 openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.57" }
 
 [profile.release]

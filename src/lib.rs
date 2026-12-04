@@ -1,3 +1,4 @@
+use markdawn_ast::parse;
 use openidea_plugin::{Error, Invocation, NotificationLevel, Plugin, host, register_plugin};
 
 #[derive(Default)]
@@ -18,10 +19,15 @@ impl Plugin for Markdawn {
             "export.html" | "export.pdf" | "export.png" | "export.jpg" => {
                 let editor = ctx.editor().ok_or("no active Markdown editor")?;
                 let doc = editor.document()?;
+                let parsed = parse(&doc.text);
                 host::notify(
                     NotificationLevel::Info,
                     "Markdawn",
-                    &format!("Prepared {id} ({} bytes)", doc.text.len()),
+                    &format!(
+                        "Prepared {id} ({} bytes, {} blocks)",
+                        doc.text.len(),
+                        parsed.blocks.len()
+                    ),
                 );
                 Ok(None)
             }
@@ -48,5 +54,6 @@ mod tests {
         let notes = host.notifications();
         assert_eq!(notes.len(), 1);
         assert!(notes[0].body.contains("export.html"));
+        assert!(notes[0].body.contains("1 blocks"));
     }
 }
