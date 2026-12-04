@@ -93,12 +93,34 @@ name = "markdawn"
 version = "0.1.0"
 dependencies = [
  "markdawn-ast",
+ "markdawn-html",
+ "markdawn-style",
  "openidea-plugin",
 ]
 
 [[package]]
 name = "markdawn-ast"
 version = "0.1.0"
+
+[[package]]
+name = "markdawn-highlight"
+version = "0.1.0"
+
+[[package]]
+name = "markdawn-html"
+version = "0.1.0"
+dependencies = [
+ "markdawn-ast",
+ "markdawn-highlight",
+ "markdawn-style",
+]
+
+[[package]]
+name = "markdawn-style"
+version = "0.1.0"
+dependencies = [
+ "markdawn-ast",
+]
 
 [[package]]
 name = "memchr"

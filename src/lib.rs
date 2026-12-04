@@ -1,4 +1,6 @@
 use markdawn_ast::parse;
+use markdawn_html::{NoopAssetResolver, infer_document_title, render_standalone_html};
+use markdawn_style::{DocumentStyle, TemplateVars};
 use openidea_plugin::{Error, Invocation, NotificationLevel, Plugin, host, register_plugin};
 
 #[derive(Default)]
@@ -16,7 +18,40 @@ impl Plugin for Markdawn {
                 host::reveal_view("markdawn-studio")?;
                 Ok(None)
             }
-            "export.html" | "export.pdf" | "export.png" | "export.jpg" => {
+            "export.html" => {
+                let editor = ctx.editor().ok_or("no active Markdown editor")?;
+                let doc = editor.document()?;
+                let parsed = parse(&doc.text);
+                let mut style = DocumentStyle::default();
+                if let Some(ref fm) = parsed.front_matter {
+                    style.apply_front_matter(fm);
+                }
+                let title = infer_document_title(&parsed, "document");
+                let vars = TemplateVars {
+                    title,
+                    author: parsed
+                    .front_matter
+                    .as_ref()
+                    .and_then(|fm| fm.author.clone())
+                    .unwrap_or_default(),
+                    date: parsed
+                    .front_matter
+                    .as_ref()
+                    .and_then(|fm| fm.date.clone())
+                    .unwrap_or_default(),
+                    filename: "document.md".to_string(),
+                    page: 1,
+                    pages: 1,
+                };
+                let html = render_standalone_html(&parsed, &style, &vars, &NoopAssetResolver);
+                host::notify(
+                    NotificationLevel::Info,
+                    "Markdawn",
+                    &format!("Generated HTML5 ({} bytes)", html.len()),
+                );
+                Ok(None)
+            }
+            "export.pdf" | "export.png" | "export.jpg" => {
                 let editor = ctx.editor().ok_or("no active Markdown editor")?;
                 let doc = editor.document()?;
                 let parsed = parse(&doc.text);
@@ -53,7 +88,6 @@ mod tests {
 
         let notes = host.notifications();
         assert_eq!(notes.len(), 1);
-        assert!(notes[0].body.contains("export.html"));
-        assert!(notes[0].body.contains("1 blocks"));
+        assert!(notes[0].body.contains("Generated HTML5"));
     }
 }

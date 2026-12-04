@@ -1,0 +1,839 @@
+use markdawn_ast::FrontMatter;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rgba {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Rgba {
+    pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b, a: 255 }
+    }
+
+    pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Self { r, g, b, a }
+    }
+
+    pub fn parse_hex(s: &str) -> Option<Self> {
+        let hex = s.trim().strip_prefix('#')?;
+        match hex.len() {
+            3 => {
+                let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
+                let g = u8::from_str_radix(&hex[1..2], 16).ok()? * 17;
+                let b = u8::from_str_radix(&hex[2..3], 16).ok()? * 17;
+                Some(Self::rgb(r, g, b))
+            }
+            6 => {
+                let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+                let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+                let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+                Some(Self::rgb(r, g, b))
+            }
+            8 => {
+                let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+                let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+                let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+                let a = u8::from_str_radix(&hex[6..8], 16).ok()?;
+                Some(Self::rgba(r, g, b, a))
+            }
+            _ => None,
+        }
+    }
+
+    pub fn to_css(self) -> String {
+        if self.a == 255 {
+            format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
+        } else {
+            let alpha = f32::from(self.a) / 255.0;
+            format!("rgba({}, {}, {}, {:.3})", self.r, self.g, self.b, alpha)
+        }
+    }
+
+    pub fn to_pdf_rgb(self) -> [f32; 3] {
+        [
+            f32::from(self.r) / 255.0,
+            f32::from(self.g) / 255.0,
+            f32::from(self.b) / 255.0,
+        ]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PageSize {
+    A4,
+    Letter,
+    Legal,
+    A5,
+    B5,
+    Custom { width_pt: f32, height_pt: f32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Orientation {
+    Portrait,
+    Landscape,
+}
+
+impl PageSize {
+    pub fn parse(s: &str) -> Option<Self> {
+        let norm = s.trim().to_ascii_lowercase();
+        match norm.as_str() {
+            "a4" => Some(Self::A4),
+            "letter" | "us-letter" => Some(Self::Letter),
+            "legal" | "us-legal" => Some(Self::Legal),
+            "a5" => Some(Self::A5),
+            "b5" => Some(Self::B5),
+            _ => {
+                let parts: Vec<&str> = norm.split(['x', '×', ' ']).filter(|p| !p.is_empty()).collect();
+                if parts.len() == 2 {
+                    let w = parse_length_pt(parts[0])?;
+                    let h = parse_length_pt(parts[1])?;
+                    if w > 36.0 && h > 36.0 {
+                        return Some(Self::Custom {
+                            width_pt: w,
+                            height_pt: h,
+                        });
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    pub fn dimensions_pt(self, orientation: Orientation) -> (f32, f32) {
+        let (w, h) = match self {
+            Self::A4 => (595.28, 841.89),
+            Self::Letter => (612.0, 792.0),
+            Self::Legal => (612.0, 1008.0),
+            Self::A5 => (419.53, 595.28),
+            Self::B5 => (498.90, 708.66),
+            Self::Custom {
+                width_pt,
+                height_pt,
+            } => (width_pt, height_pt),
+        };
+        match orientation {
+            Orientation::Portrait => (w, h),
+            Orientation::Landscape => (h, w),
+        }
+    }
+
+    pub fn css_name(self) -> String {
+        match self {
+            Self::A4 => "A4".to_string(),
+            Self::Letter => "letter".to_string(),
+            Self::Legal => "legal".to_string(),
+            Self::A5 => "A5".to_string(),
+            Self::B5 => "B5".to_string(),
+            Self::Custom {
+                width_pt,
+                height_pt,
+            } => format!("{width_pt:.2}pt {height_pt:.2}pt"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Margins {
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub left: f32,
+}
+
+impl Margins {
+    pub const fn uniform(pt: f32) -> Self {
+        Self {
+            top: pt,
+            right: pt,
+            bottom: pt,
+            left: pt,
+        }
+    }
+
+    /// Parses CSS-style shorthand: `"20mm"`, `"20mm 15mm"`, or `"20mm 15mm 20mm 15mm"`.
+    pub fn parse_shorthand(s: &str) -> Option<Self> {
+        let vals: Option<Vec<f32>> = s
+            .split_whitespace()
+            .map(parse_length_pt)
+            .collect();
+        let vals = vals?;
+        match vals.as_slice() {
+            [all] => Some(Self::uniform(*all)),
+            [v, h] => Some(Self {
+                top: *v,
+                right: *h,
+                bottom: *v,
+                left: *h,
+            }),
+            [t, h, b] => Some(Self {
+                top: *t,
+                right: *h,
+                bottom: *b,
+                left: *h,
+            }),
+            [t, r, b, l] => Some(Self {
+                top: *t,
+                right: *r,
+                bottom: *b,
+                left: *l,
+            }),
+            _ => None,
+        }
+    }
+}
+
+pub fn parse_length_pt(raw: &str) -> Option<f32> {
+    let s = raw.trim().to_ascii_lowercase();
+    if let Some(v) = s.strip_suffix("mm") {
+        v.trim().parse::<f32>().ok().map(|n| n * 72.0 / 25.4)
+    } else if let Some(v) = s.strip_suffix("cm") {
+        v.trim().parse::<f32>().ok().map(|n| n * 72.0 / 2.54)
+    } else if let Some(v) = s.strip_suffix("in") {
+        v.trim().parse::<f32>().ok().map(|n| n * 72.0)
+    } else if let Some(v) = s.strip_suffix("pt") {
+        v.trim().parse::<f32>().ok()
+    } else if let Some(v) = s.strip_suffix("px") {
+        v.trim().parse::<f32>().ok().map(|n| n * 0.75)
+    } else {
+        s.parse::<f32>().ok()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotTemplate {
+    pub left: String,
+    pub center: String,
+    pub right: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TemplateVars {
+    pub title: String,
+    pub author: String,
+    pub date: String,
+    pub filename: String,
+    pub page: usize,
+    pub pages: usize,
+}
+
+pub fn expand_template(tpl: &str, vars: &TemplateVars) -> String {
+    tpl.replace("{title}", &vars.title)
+    .replace("{author}", &vars.author)
+    .replace("{date}", &vars.date)
+    .replace("{filename}", &vars.filename)
+    .replace("{page}", &vars.page.to_string())
+    .replace("{pages}", &vars.pages.to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyntaxPalette {
+    pub keyword: Rgba,
+    pub type_name: Rgba,
+    pub string: Rgba,
+    pub number: Rgba,
+    pub comment: Rgba,
+    pub function: Rgba,
+    pub operator: Rgba,
+    pub attribute: Rgba,
+    pub diff_add: Rgba,
+    pub diff_del: Rgba,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocumentStyle {
+    pub preset_name: String,
+    pub is_dark: bool,
+    pub page_size: PageSize,
+    pub orientation: Orientation,
+    pub margins: Margins,
+    pub body_font: String,
+    pub heading_font: String,
+    pub mono_font: String,
+    pub base_font_pt: f32,
+    pub line_height: f32,
+    pub paragraph_spacing_pt: f32,
+    pub heading_scales: [f32; 6],
+    pub number_headings: bool,
+    pub toc: bool,
+    pub cover_page: bool,
+    pub code_line_numbers: bool,
+    pub content_max_width_px: u32,
+    pub bg: Rgba,
+    pub fg: Rgba,
+    pub muted: Rgba,
+    pub accent: Rgba,
+    pub link: Rgba,
+    pub border: Rgba,
+    pub heading_color: Rgba,
+    pub code_bg: Rgba,
+    pub code_fg: Rgba,
+    pub quote_bg: Rgba,
+    pub quote_border: Rgba,
+    pub table_header_bg: Rgba,
+    pub table_stripe_bg: Rgba,
+    pub syntax: SyntaxPalette,
+    pub header: SlotTemplate,
+    pub footer: SlotTemplate,
+    pub suppress_header_first_page: bool,
+    pub watermark: Option<String>,
+    pub dpi: u16,
+    pub jpg_quality: u8,
+    pub png_continuous: bool,
+    pub inline_images: bool,
+    pub custom_css: String,
+}
+
+impl Default for DocumentStyle {
+    fn default() -> Self {
+        Self::preset("github-light")
+    }
+}
+
+impl DocumentStyle {
+    pub fn preset(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "github-dark" | "dark" => Self::github_dark(),
+            "academic" | "academic-serif" | "latex" => Self::academic_serif(),
+            "technical" | "technical-spec" | "spec" => Self::technical_spec(),
+            "editorial" | "magazine" => Self::editorial(),
+            "minimal" | "clean" => Self::minimal(),
+            _ => Self::github_light(),
+        }
+    }
+
+    pub fn available_presets() -> &'static [&'static str] {
+        &[
+            "github-light",
+            "github-dark",
+            "academic-serif",
+            "technical-spec",
+            "editorial",
+            "minimal",
+        ]
+    }
+
+    fn base_layout(preset_name: &str) -> Self {
+        Self {
+            preset_name: preset_name.to_string(),
+            is_dark: false,
+            page_size: PageSize::A4,
+            orientation: Orientation::Portrait,
+            margins: Margins::uniform(56.69), // 20mm
+            body_font: "\"Inter\", \"Segoe UI\", system-ui, -apple-system, sans-serif".into(),
+            heading_font: "\"Inter\", \"Segoe UI\", system-ui, -apple-system, sans-serif".into(),
+            mono_font: "\"JetBrains Mono\", \"Fira Code\", ui-monospace, monospace".into(),
+            base_font_pt: 11.0,
+            line_height: 1.6,
+            paragraph_spacing_pt: 9.0,
+            heading_scales: [2.0, 1.5, 1.25, 1.05, 0.95, 0.875],
+            number_headings: false,
+            toc: false,
+            cover_page: false,
+            code_line_numbers: false,
+            content_max_width_px: 860,
+            bg: Rgba::rgb(255, 255, 255),
+            fg: Rgba::rgb(31, 35, 40),
+            muted: Rgba::rgb(101, 109, 118),
+            accent: Rgba::rgb(9, 105, 218),
+            link: Rgba::rgb(9, 105, 218),
+            border: Rgba::rgb(208, 215, 222),
+            heading_color: Rgba::rgb(31, 35, 40),
+            code_bg: Rgba::rgb(246, 248, 250),
+            code_fg: Rgba::rgb(31, 35, 40),
+            quote_bg: Rgba::rgb(248, 250, 252),
+            quote_border: Rgba::rgb(208, 215, 222),
+            table_header_bg: Rgba::rgb(246, 248, 250),
+            table_stripe_bg: Rgba::rgb(250, 251, 252),
+            syntax: SyntaxPalette {
+                keyword: Rgba::rgb(207, 34, 46),
+                type_name: Rgba::rgb(149, 56, 0),
+                string: Rgba::rgb(10, 48, 105),
+                number: Rgba::rgb(5, 80, 174),
+                comment: Rgba::rgb(110, 119, 129),
+                function: Rgba::rgb(130, 80, 223),
+                operator: Rgba::rgb(31, 35, 40),
+                attribute: Rgba::rgb(5, 80, 174),
+                diff_add: Rgba::rgb(17, 99, 41),
+                diff_del: Rgba::rgb(164, 14, 38),
+            },
+            header: SlotTemplate {
+                left: "{title}".into(),
+                center: String::new(),
+                right: "{date}".into(),
+            },
+            footer: SlotTemplate {
+                left: "{author}".into(),
+                center: String::new(),
+                right: "Page {page} of {pages}".into(),
+            },
+            suppress_header_first_page: true,
+            watermark: None,
+            dpi: 150,
+            jpg_quality: 90,
+            png_continuous: false,
+            inline_images: true,
+            custom_css: String::new(),
+        }
+    }
+
+    pub fn github_light() -> Self {
+        Self::base_layout("github-light")
+    }
+
+    pub fn github_dark() -> Self {
+        let mut s = Self::base_layout("github-dark");
+        s.is_dark = true;
+        s.bg = Rgba::rgb(13, 17, 23);
+        s.fg = Rgba::rgb(230, 237, 243);
+        s.muted = Rgba::rgb(139, 148, 158);
+        s.accent = Rgba::rgb(88, 166, 255);
+        s.link = Rgba::rgb(88, 166, 255);
+        s.border = Rgba::rgb(48, 54, 61);
+        s.heading_color = Rgba::rgb(240, 246, 252);
+        s.code_bg = Rgba::rgb(22, 27, 34);
+        s.code_fg = Rgba::rgb(230, 237, 243);
+        s.quote_bg = Rgba::rgb(22, 27, 34);
+        s.quote_border = Rgba::rgb(63, 73, 84);
+        s.table_header_bg = Rgba::rgb(22, 27, 34);
+        s.table_stripe_bg = Rgba::rgb(18, 23, 29);
+        s.syntax = SyntaxPalette {
+            keyword: Rgba::rgb(255, 123, 114),
+            type_name: Rgba::rgb(255, 166, 87),
+            string: Rgba::rgb(165, 214, 255),
+            number: Rgba::rgb(121, 192, 255),
+            comment: Rgba::rgb(139, 148, 158),
+            function: Rgba::rgb(210, 168, 255),
+            operator: Rgba::rgb(201, 209, 217),
+            attribute: Rgba::rgb(121, 192, 255),
+            diff_add: Rgba::rgb(126, 231, 135),
+            diff_del: Rgba::rgb(255, 161, 152),
+        };
+        s
+    }
+
+    pub fn academic_serif() -> Self {
+        let mut s = Self::base_layout("academic-serif");
+        s.body_font = "\"Source Serif 4\", Georgia, \"Times New Roman\", serif".into();
+        s.heading_font = "\"Source Serif 4\", Georgia, serif".into();
+        s.base_font_pt = 10.5;
+        s.line_height = 1.5;
+        s.margins = Margins::uniform(72.0); // 1 inch
+        s.number_headings = true;
+        s.accent = Rgba::rgb(30, 58, 138);
+        s.link = Rgba::rgb(30, 58, 138);
+        s.heading_color = Rgba::rgb(17, 24, 39);
+        s.quote_bg = Rgba::rgb(249, 250, 251);
+        s.quote_border = Rgba::rgb(30, 58, 138);
+        s
+    }
+
+    pub fn technical_spec() -> Self {
+        let mut s = Self::base_layout("technical-spec");
+        s.number_headings = true;
+        s.toc = true;
+        s.code_line_numbers = true;
+        s.accent = Rgba::rgb(15, 118, 110);
+        s.link = Rgba::rgb(15, 118, 110);
+        s.quote_border = Rgba::rgb(15, 118, 110);
+        s.table_header_bg = Rgba::rgb(240, 253, 250);
+        s
+    }
+
+    pub fn editorial() -> Self {
+        let mut s = Self::base_layout("editorial");
+        s.body_font = "Georgia, \"Palatino Linotype\", serif".into();
+        s.heading_font = "\"Inter\", \"Helvetica Neue\", sans-serif".into();
+        s.base_font_pt = 11.5;
+        s.line_height = 1.72;
+        s.accent = Rgba::rgb(180, 83, 9);
+        s.link = Rgba::rgb(180, 83, 9);
+        s.quote_bg = Rgba::rgb(255, 251, 235);
+        s.quote_border = Rgba::rgb(217, 119, 6);
+        s
+    }
+
+    pub fn minimal() -> Self {
+        let mut s = Self::base_layout("minimal");
+        s.fg = Rgba::rgb(38, 38, 38);
+        s.accent = Rgba::rgb(23, 23, 23);
+        s.link = Rgba::rgb(64, 64, 64);
+        s.border = Rgba::rgb(229, 229, 229);
+        s.code_bg = Rgba::rgb(245, 245, 245);
+        s.table_header_bg = Rgba::rgb(250, 250, 250);
+        s.header = SlotTemplate {
+            left: String::new(),
+            center: String::new(),
+            right: String::new(),
+        };
+        s.footer = SlotTemplate {
+            left: String::new(),
+            center: "{page}".into(),
+            right: String::new(),
+        };
+        s
+    }
+
+    pub fn apply_front_matter(&mut self, fm: &FrontMatter) {
+        if let Some(ref style_name) = fm.style {
+            let mut next = Self::preset(style_name);
+            next.custom_css = self.custom_css.clone();
+            *self = next;
+        }
+        if let Some(ref ps) = fm.page_size
+            && let Some(parsed) = PageSize::parse(ps)
+        {
+            self.page_size = parsed;
+        }
+        if let Some(ref margin) = fm.margin
+            && let Some(parsed) = Margins::parse_shorthand(margin)
+        {
+            self.margins = parsed;
+        }
+        if let Some(toc) = fm.toc {
+            self.toc = toc;
+        }
+        if let Some(nh) = fm.number_headings {
+            self.number_headings = nh;
+        }
+        if let Some(ref h) = fm.header {
+            self.header.center = h.clone();
+        }
+        if let Some(ref f) = fm.footer {
+            self.footer.center = f.clone();
+        }
+        if let Some(ref css) = fm.custom_css {
+            self.apply_css_overrides(css);
+        }
+    }
+
+    /// Parses a `.mdstyle.toml` configuration file without external dependencies.
+    pub fn apply_mdstyle_toml(&mut self, src: &str) {
+        let mut section = String::new();
+        let lines: Vec<&str> = src.lines().collect();
+        let mut i = 0;
+
+        while i < lines.len() {
+            let trimmed = lines[i].trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                i += 1;
+                continue;
+            }
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                section = trimmed[1..trimmed.len() - 1].trim().to_ascii_lowercase();
+                i += 1;
+                continue;
+            }
+            let Some((k, raw_v)) = trimmed.split_once('=') else {
+                i += 1;
+                continue;
+            };
+            let key = k.trim().to_ascii_lowercase();
+            let mut val = raw_v.trim().to_string();
+
+            // Support multiline `"""..."""` for `custom_css`
+            if val.starts_with("\"\"\"") && !val[3..].contains("\"\"\"") {
+                let mut ml = val[3..].to_string();
+                i += 1;
+                while i < lines.len() {
+                    if let Some(end_idx) = lines[i].find("\"\"\"") {
+                        ml.push('\n');
+                        ml.push_str(&lines[i][..end_idx]);
+                        break;
+                    }
+                    ml.push('\n');
+                    ml.push_str(lines[i]);
+                    i += 1;
+                }
+                val = ml;
+            } else {
+                // Strip trailing `# comment` outside quotes
+                if !val.starts_with('"') && !val.starts_with('\'')
+                    && let Some(c_idx) = val.find('#')
+                {
+                    val = val[..c_idx].trim().to_string();
+                }
+                val = strip_toml_quotes(&val);
+            }
+
+            self.set_kv(&section, &key, &val);
+            i += 1;
+        }
+    }
+
+    fn set_kv(&mut self, section: &str, key: &str, val: &str) {
+        match (section, key) {
+            ("", "preset" | "theme") | ("style", "preset" | "theme") => {
+                *self = Self::preset(val);
+            }
+            ("", "custom_css") | ("style", "custom_css") => self.apply_css_overrides(val),
+            ("page", "size") => {
+                if let Some(ps) = PageSize::parse(val) {
+                    self.page_size = ps;
+                }
+            }
+            ("page", "orientation") => {
+                self.orientation = if val.eq_ignore_ascii_case("landscape") {
+                    Orientation::Landscape
+                } else {
+                    Orientation::Portrait
+                };
+            }
+            ("page", "margin" | "margins") | ("margins", "all") => {
+                if let Some(m) = Margins::parse_shorthand(val) {
+                    self.margins = m;
+                }
+            }
+            ("margins", "top") => {
+                if let Some(v) = parse_length_pt(val) {
+                    self.margins.top = v;
+                }
+            }
+            ("margins", "right") => {
+                if let Some(v) = parse_length_pt(val) {
+                    self.margins.right = v;
+                }
+            }
+            ("margins", "bottom") => {
+                if let Some(v) = parse_length_pt(val) {
+                    self.margins.bottom = v;
+                }
+            }
+            ("margins", "left") => {
+                if let Some(v) = parse_length_pt(val) {
+                    self.margins.left = v;
+                }
+            }
+            ("typography", "body_font") => self.body_font = val.to_string(),
+            ("typography", "heading_font") => self.heading_font = val.to_string(),
+            ("typography", "mono_font") => self.mono_font = val.to_string(),
+            ("typography", "font_size" | "base_font_pt") => {
+                if let Some(v) = parse_length_pt(val) {
+                    self.base_font_pt = v.clamp(6.0, 36.0);
+                }
+            }
+            ("typography", "line_height") => {
+                if let Ok(v) = val.parse::<f32>() {
+                    self.line_height = v.clamp(1.0, 3.0);
+                }
+            }
+            ("typography", "number_headings") => {
+                if let Some(b) = parse_bool_str(val) {
+                    self.number_headings = b;
+                }
+            }
+            ("typography", "toc") => {
+                if let Some(b) = parse_bool_str(val) {
+                    self.toc = b;
+                }
+            }
+            ("typography", "cover_page") => {
+                if let Some(b) = parse_bool_str(val) {
+                    self.cover_page = b;
+                }
+            }
+            ("typography", "code_line_numbers") => {
+                if let Some(b) = parse_bool_str(val) {
+                    self.code_line_numbers = b;
+                }
+            }
+            ("colors", "bg" | "background") => apply_hex(&mut self.bg, val),
+            ("colors", "fg" | "text") => apply_hex(&mut self.fg, val),
+            ("colors", "muted") => apply_hex(&mut self.muted, val),
+            ("colors", "accent") => apply_hex(&mut self.accent, val),
+            ("colors", "link") => apply_hex(&mut self.link, val),
+            ("colors", "border") => apply_hex(&mut self.border, val),
+            ("colors", "heading") => apply_hex(&mut self.heading_color, val),
+            ("colors", "code_bg") => apply_hex(&mut self.code_bg, val),
+            ("colors", "code_fg") => apply_hex(&mut self.code_fg, val),
+            ("colors", "quote_bg") => apply_hex(&mut self.quote_bg, val),
+            ("colors", "quote_border") => apply_hex(&mut self.quote_border, val),
+            ("header", "left") => self.header.left = val.to_string(),
+            ("header", "center") => self.header.center = val.to_string(),
+            ("header", "right") => self.header.right = val.to_string(),
+            ("header", "suppress_first_page") => {
+                if let Some(b) = parse_bool_str(val) {
+                    self.suppress_header_first_page = b;
+                }
+            }
+            ("footer", "left") => self.footer.left = val.to_string(),
+            ("footer", "center") => self.footer.center = val.to_string(),
+            ("footer", "right") => self.footer.right = val.to_string(),
+            ("export", "watermark") => {
+                self.watermark = if val.is_empty() {
+                    None
+                } else {
+                    Some(val.to_string())
+                };
+            }
+            ("export", "dpi") => {
+                if let Ok(d) = val.parse::<u16>() {
+                    self.dpi = d.clamp(72, 600);
+                }
+            }
+            ("export", "jpg_quality") => {
+                if let Ok(q) = val.parse::<u8>() {
+                    self.jpg_quality = q.clamp(10, 100);
+                }
+            }
+            ("export", "png_continuous") => {
+                if let Some(b) = parse_bool_str(val) {
+                    self.png_continuous = b;
+                }
+            }
+            ("export", "inline_images") => {
+                if let Some(b) = parse_bool_str(val) {
+                    self.inline_images = b;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Applies raw CSS to HTML/Preview AND extracts key CSS properties (`@page`, `body`, `h1`, `code`, `a`)
+    /// so PDF/PNG/JPG honor basic custom CSS rules offline without a browser engine.
+    pub fn apply_css_overrides(&mut self, css: &str) {
+        if !css.trim().is_empty() {
+            if !self.custom_css.is_empty() {
+                self.custom_css.push('\n');
+            }
+            self.custom_css.push_str(css);
+        }
+
+        let cleaned = strip_css_comments(css);
+        let mut rest = cleaned.as_str();
+        while let Some(open) = rest.find('{') {
+            let selector = rest[..open].trim().to_ascii_lowercase();
+            let after_open = &rest[open + 1..];
+            let Some(close) = after_open.find('}') else {
+                break;
+            };
+            let body = &after_open[..close];
+            for decl in body.split(';') {
+                let Some((prop, val)) = decl.split_once(':') else {
+                    continue;
+                };
+                let prop = prop.trim().to_ascii_lowercase();
+                let val = val.trim();
+                match (selector.as_str(), prop.as_str()) {
+                    ("@page", "margin") => {
+                        if let Some(m) = Margins::parse_shorthand(val) {
+                            self.margins = m;
+                        }
+                    }
+                    ("@page", "size") => {
+                        if let Some(ps) = PageSize::parse(val) {
+                            self.page_size = ps;
+                        }
+                    }
+                    ("body", "color") => apply_hex(&mut self.fg, val),
+                    ("body", "background" | "background-color") => apply_hex(&mut self.bg, val),
+                    ("body", "font-family") => self.body_font = val.to_string(),
+                    ("body", "font-size") => {
+                        if let Some(pt) = parse_length_pt(val) {
+                            self.base_font_pt = pt.clamp(6.0, 36.0);
+                        }
+                    }
+                    ("body", "line-height") => {
+                        if let Ok(lh) = val.parse::<f32>() {
+                            self.line_height = lh.clamp(1.0, 3.0);
+                        }
+                    }
+                    ("h1" | "h1, h2, h3", "color") => apply_hex(&mut self.heading_color, val),
+                    ("a", "color") => apply_hex(&mut self.link, val),
+                    ("code" | "pre", "background" | "background-color") => {
+                        apply_hex(&mut self.code_bg, val)
+                    }
+                    ("code" | "pre", "color") => apply_hex(&mut self.code_fg, val),
+                    ("blockquote", "border-left-color") => apply_hex(&mut self.quote_border, val),
+                    ("blockquote", "background" | "background-color") => {
+                        apply_hex(&mut self.quote_bg, val)
+                    }
+                    _ => {}
+                }
+            }
+            rest = &after_open[close + 1..];
+        }
+    }
+}
+
+fn apply_hex(target: &mut Rgba, val: &str) {
+    if let Some(c) = Rgba::parse_hex(val) {
+        *target = c;
+    }
+}
+
+fn strip_toml_quotes(s: &str) -> String {
+    let t = s.trim();
+    if t.len() >= 2
+        && ((t.starts_with('"') && t.ends_with('"'))
+            || (t.starts_with('\'') && t.ends_with('\'')))
+    {
+        t[1..t.len() - 1].to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+fn parse_bool_str(s: &str) -> Option<bool> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "true" | "yes" | "1" => Some(true),
+        "false" | "no" | "0" => Some(false),
+        _ => None,
+    }
+}
+
+fn strip_css_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        if let Some(end) = rest[start + 2..].find("*/") {
+            rest = &rest[start + 2 + end + 2..];
+        } else {
+            return out;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_mdstyle_toml_and_css_subset() {
+        let mut style = DocumentStyle::preset("github-light");
+        style.apply_mdstyle_toml(
+            r##"
+            [page]
+            size = "letter"
+            orientation = "landscape"
+            margin = "1in 0.5in"
+
+            [typography]
+            font_size = "12pt"
+            number_headings = true
+
+            [colors]
+            accent = "#dc2626"
+            "##,
+        );
+        style.apply_css_overrides("body { color: #111827; } code { background: #f3f4f6; }");
+
+        assert_eq!(
+            style.page_size.dimensions_pt(style.orientation),
+            (792.0, 612.0)
+        );
+        assert!((style.margins.top - 72.0).abs() < 0.01);
+        assert!((style.margins.left - 36.0).abs() < 0.01);
+        assert_eq!(style.accent, Rgba::rgb(220, 38, 38));
+        assert_eq!(style.fg, Rgba::rgb(17, 24, 39));
+        assert_eq!(style.code_bg, Rgba::rgb(243, 244, 246));
+        assert!(style.number_headings);
+    }
+}
