@@ -243,9 +243,19 @@ pub struct SyntaxPalette {
     pub diff_del: Rgba,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FontPaths {
+    pub regular: Option<String>,
+    pub bold: Option<String>,
+    pub italic: Option<String>,
+    pub bold_italic: Option<String>,
+    pub mono: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct DocumentStyle {
     pub preset_name: String,
+    pub font_paths: FontPaths,
     pub is_dark: bool,
     pub page_size: PageSize,
     pub orientation: Orientation,
@@ -377,6 +387,7 @@ impl DocumentStyle {
             png_continuous: false,
             inline_images: true,
             custom_css: String::new(),
+            font_paths: FontPaths::default(),
         }
     }
 
@@ -689,6 +700,45 @@ impl DocumentStyle {
                     self.inline_images = b;
                 }
             }
+            ("fonts", "regular") => self.font_paths.regular = non_empty_opt(val),
+            ("fonts", "bold") => self.font_paths.bold = non_empty_opt(val),
+            ("fonts", "italic") => self.font_paths.italic = non_empty_opt(val),
+            ("fonts", "bold_italic") => self.font_paths.bold_italic = non_empty_opt(val),
+            ("fonts", "mono") => self.font_paths.mono = non_empty_opt(val),
+            _ => {}
+        }
+    }
+
+    /// Applies flat IDE / WebView UI settings on top of the current style.
+    pub fn apply_setting(&mut self, key: &str, val: &str) {
+        match key {
+            "preset" => {
+                let saved_css = self.custom_css.clone();
+                let saved_fonts = self.font_paths.clone();
+                *self = Self::preset(val);
+                self.font_paths = saved_fonts;
+                if !saved_css.is_empty() {
+                    self.apply_css_overrides(&saved_css);
+                }
+            }
+            "pageSize" => self.set_kv("page", "size", val),
+            "orientation" => self.set_kv("page", "orientation", val),
+            "margins" => self.set_kv("page", "margins", val),
+            "fontSizePt" => self.set_kv("typography", "font_size", val),
+            "lineHeight" => self.set_kv("typography", "line_height", val),
+            "toc" => self.set_kv("typography", "toc", val),
+            "numberHeadings" => self.set_kv("typography", "number_headings", val),
+            "coverPage" => self.set_kv("typography", "cover_page", val),
+            "codeLineNumbers" => self.set_kv("typography", "code_line_numbers", val),
+            "dpi" => self.set_kv("export", "dpi", val),
+            "jpgQuality" => self.set_kv("export", "jpg_quality", val),
+            "pngContinuous" => self.set_kv("export", "png_continuous", val),
+            "headerLeft" => self.set_kv("header", "left", val),
+            "headerRight" => self.set_kv("header", "right", val),
+            "footerLeft" => self.set_kv("footer", "left", val),
+            "footerRight" => self.set_kv("footer", "right", val),
+            "watermark" => self.set_kv("export", "watermark", val),
+            "customCss" => self.apply_css_overrides(val),
             _ => {}
         }
     }
@@ -776,6 +826,11 @@ fn strip_toml_quotes(s: &str) -> String {
     } else {
         t.to_string()
     }
+}
+
+fn non_empty_opt(s: &str) -> Option<String> {
+    let t = s.trim();
+    (!t.is_empty()).then(|| t.to_string())
 }
 
 fn parse_bool_str(s: &str) -> Option<bool> {

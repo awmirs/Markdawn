@@ -8,11 +8,92 @@
   </head>
   <body>
     <header class="toolbar">
-      <span id="doc-name" class="doc-name">No Markdown document active</span>
-      <span class="badge">Air-Gapped</span>
+      <div class="toolbar-row">
+        <span id="doc-name" class="doc-name">No Markdown document active</span>
+        <span id="doc-stats" class="badge">Air-Gapped</span>
+      </div>
+      <div class="toolbar-controls">
+        <select id="ctl-preset" title="Style Preset">
+          <option value="github-light">GitHub Light</option>
+          <option value="github-dark">GitHub Dark</option>
+          <option value="academic-serif">Academic Serif</option>
+          <option value="technical-spec">Technical Spec</option>
+          <option value="editorial">Editorial</option>
+          <option value="minimal">Minimal</option>
+        </select>
+        <select id="ctl-format" title="Export Format">
+          <option value="pdf">PDF (.pdf)</option>
+          <option value="png">PNG (.png / .zip)</option>
+          <option value="jpg">JPG (.jpg / .zip)</option>
+          <option value="html">HTML (.html)</option>
+        </select>
+        <button id="btn-style" class="btn-secondary" type="button">Style</button>
+        <button id="btn-export" class="btn-primary" type="button">Export &amp; Save…</button>
+      </div>
     </header>
-    <main id="preview" class="preview">
-      <p class="hint">Open a <code>.md</code> file to preview and export.</p>
+
+    <section id="style-panel" class="style-panel hidden">
+      <div class="grid">
+        <label>Page Size
+          <select id="ctl-page-size">
+            <option value="A4">A4</option>
+            <option value="Letter">Letter</option>
+            <option value="Legal">Legal</option>
+            <option value="A5">A5</option>
+            <option value="B5">B5</option>
+          </select>
+        </label>
+        <label>Orientation
+          <select id="ctl-orientation">
+            <option value="portrait">Portrait</option>
+            <option value="landscape">Landscape</option>
+          </select>
+        </label>
+        <label>Margins
+          <input id="ctl-margins" type="text" value="20mm" />
+        </label>
+        <label>Font (pt)
+          <input id="ctl-font-size" type="number" min="6" max="36" step="0.5" value="11" />
+        </label>
+        <label>Line Height
+          <input id="ctl-line-height" type="number" min="1.0" max="3.0" step="0.05" value="1.6" />
+        </label>
+        <label>DPI (PNG/JPG)
+          <input id="ctl-dpi" type="number" min="72" max="600" step="12" value="150" />
+        </label>
+        <label>JPG Quality
+          <input id="ctl-jpg-quality" type="number" min="10" max="100" value="90" />
+        </label>
+        <label>Watermark
+          <input id="ctl-watermark" type="text" placeholder="Optional (e.g. DRAFT)" />
+        </label>
+      </div>
+      <div class="checks">
+        <label><input id="ctl-toc" type="checkbox" /> TOC</label>
+        <label><input id="ctl-num-headings" type="checkbox" /> Number Headings</label>
+        <label><input id="ctl-cover" type="checkbox" /> Cover Header</label>
+        <label><input id="ctl-linenos" type="checkbox" /> Code Line #</label>
+        <label><input id="ctl-png-cont" type="checkbox" /> Continuous PNG</label>
+      </div>
+      <div class="grid">
+        <label>Header Left <input id="ctl-h-left" type="text" value="{title}" /></label>
+        <label>Header Right <input id="ctl-h-right" type="text" value="{date}" /></label>
+        <label>Footer Left <input id="ctl-f-left" type="text" value="{author}" /></label>
+        <label>Footer Right <input id="ctl-f-right" type="text" value="Page {page} of {pages}" /></label>
+      </div>
+      <label class="full">Custom CSS
+        <textarea id="ctl-custom-css" rows="3" placeholder="body { color: #1f2328; } h1 { color: #0969da; }"></textarea>
+      </label>
+      <div class="panel-actions">
+        <button id="btn-load-ttf" class="btn-secondary" type="button">Load Custom .ttf Font…</button>
+        <button id="btn-save-mdstyle" class="btn-secondary" type="button">Save .mdstyle.toml…</button>
+      </div>
+    </section>
+
+    <main id="preview-wrap" class="preview-wrap">
+      <div id="preview" class="preview">
+        <p class="hint">Open a <code>.md</code> file to preview and export.</p>
+      </div>
     </main>
     <script src="./studio.js"></script>
   </body>

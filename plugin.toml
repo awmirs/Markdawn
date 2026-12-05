@@ -14,6 +14,9 @@ activation = ["on-language:markdown", "on-view:markdawn-studio"]
 required = ["project.read", "editor.read", "storage", "events"]
 optional = ["project.write", "editor.write"]
 
+[contributes.settings]
+schema = "settings.schema.json"
+
 [[contributes.commands]]
 id = "open.studio"
 title = "Markdawn: Open Export Studio"

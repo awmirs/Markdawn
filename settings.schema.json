@@ -1,0 +1,122 @@
+{
+  "properties": {
+    "preset": {
+      "type": "string",
+      "title": "Default Style Preset",
+      "description": "Built-in visual theme applied to preview and HTML/PDF/PNG/JPG exports.",
+      "enum": [
+        "github-light",
+        "github-dark",
+        "academic-serif",
+        "technical-spec",
+        "editorial",
+        "minimal"
+      ],
+      "default": "github-light"
+    },
+    "pageSize": {
+      "type": "string",
+      "title": "Page Size",
+      "description": "Paper size for PDF, PNG, and JPG exports (A4, Letter, Legal, A5, B5, or WxH e.g. 180mmx240mm).",
+      "default": "A4"
+    },
+    "orientation": {
+      "type": "string",
+      "title": "Page Orientation",
+      "enum": ["portrait", "landscape"],
+      "default": "portrait"
+    },
+    "margins": {
+      "type": "string",
+      "title": "Page Margins",
+      "description": "CSS shorthand (e.g. 20mm, 1in 0.75in, or 20mm 15mm 20mm 15mm).",
+      "default": "20mm"
+    },
+    "fontSizePt": {
+      "type": "number",
+      "title": "Base Font Size (pt)",
+      "default": 11,
+      "minimum": 6,
+      "maximum": 36
+    },
+    "lineHeight": {
+      "type": "number",
+      "title": "Line Height",
+      "default": 1.6,
+      "minimum": 1.0,
+      "maximum": 3.0
+    },
+    "toc": {
+      "type": "boolean",
+      "title": "Include Table of Contents",
+      "default": false
+    },
+    "numberHeadings": {
+      "type": "boolean",
+      "title": "Number Headings (1.2.1)",
+      "default": false
+    },
+    "coverPage": {
+      "type": "boolean",
+      "title": "Render Title / Metadata Header",
+      "default": false
+    },
+    "codeLineNumbers": {
+      "type": "boolean",
+      "title": "Show Code Block Line Numbers",
+      "default": false
+    },
+    "dpi": {
+      "type": "integer",
+      "title": "PNG / JPG Export Resolution (DPI)",
+      "default": 150,
+      "minimum": 72,
+      "maximum": 600
+    },
+    "jpgQuality": {
+      "type": "integer",
+      "title": "JPEG Quality (10-100)",
+      "default": 90,
+      "minimum": 10,
+      "maximum": 100
+    },
+    "pngContinuous": {
+      "type": "boolean",
+      "title": "PNG Single Continuous Strip",
+      "description": "Stitch multi-page documents into a single tall PNG instead of a ZIP of page PNGs.",
+      "default": false
+    },
+    "headerLeft": {
+      "type": "string",
+      "title": "Header Left Slot",
+      "description": "Supports {title}, {author}, {date}, {filename}, {page}, {pages}.",
+      "default": "{title}"
+    },
+    "headerRight": {
+      "type": "string",
+      "title": "Header Right Slot",
+      "default": "{date}"
+    },
+    "footerLeft": {
+      "type": "string",
+      "title": "Footer Left Slot",
+      "default": "{author}"
+    },
+    "footerRight": {
+      "type": "string",
+      "title": "Footer Right Slot",
+      "default": "Page {page} of {pages}"
+    },
+    "watermark": {
+      "type": "string",
+      "title": "Page Watermark Text",
+      "default": ""
+    },
+    "customCss": {
+      "type": "string",
+      "title": "Custom CSS Overrides",
+      "description": "Applied directly in HTML/Preview and parsed for @page, body, h1, code, blockquote, and link colors in PDF/PNG/JPG.",
+      "default": ""
+    }
+  }
+}
