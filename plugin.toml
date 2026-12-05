@@ -16,6 +16,18 @@ required = ["project.read", "editor.read", "storage", "events"]
 [contributes.settings]
 schema = "settings.schema.json"
 
+[[contributes.providers]]
+kinds = [
+  "diagnostics",
+  "formatting",
+  "completion",
+  "code-actions",
+  "document-links",
+  "folding",
+  "document-symbols"
+]
+languages = ["markdown"]
+
 [[contributes.commands]]
 id = "open.studio"
 title = "Markdawn: Open Export Studio"

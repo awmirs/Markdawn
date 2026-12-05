@@ -194,10 +194,13 @@
           return;
         }
         if (msg.kind === "preview") {
+          const sx = window.scrollX;
+          const sy = window.scrollY;
           if (msg.docName) docNameEl.textContent = msg.docName;
           styleTag.textContent = msg.css || "";
           previewEl.innerHTML = msg.html || "";
           if (msg.stats) statsEl.textContent = msg.stats;
+          window.scrollTo(sx, sy);
         } else if (msg.kind === "export_ready") {
           statsEl.textContent = "Air-Gapped";
           const data = msg.encoding === "utf8" ? msg.data : base64ToBytes(msg.data);

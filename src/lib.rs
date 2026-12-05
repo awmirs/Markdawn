@@ -1,5 +1,6 @@
 mod assets;
 mod export;
+mod lint_bridge;
 mod settings;
 
 use export::{
@@ -7,17 +8,66 @@ use export::{
     export_document, parse_web_request,
 };
 use markdawn_font::TtfFace;
+use std::collections::BTreeMap;
+
+use openidea_plugin::diagnostics::{DiagnosticsProvider, Document as EdDoc};
+use openidea_plugin::language_features::{
+    DocumentLink, DocumentSymbol, FoldRange, FormatOptions, LanguageFeatures,
+};
+use openidea_plugin::providers::{CodeAction, CompletionList, Providers};
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
-use openidea_plugin::{Error, Invocation, NotificationLevel, Plugin, host, register_plugin};
+use openidea_plugin::{
+    Context, Diagnostic, DocumentChanged, DocumentTextChange, Error, Event, EventKind,
+    Invocation, NotificationLevel, Plugin, Position, Range, TextEdit, host, register_plugin,
+};
 
 #[derive(Default)]
 struct Markdawn {
     custom_ttf: Option<Vec<u8>>,
     pending_export_json: Option<String>,
     active_doc: Option<(Option<String>, String, String)>,
+    active_doc_version: Option<u64>,
+    project_files: Option<Vec<String>>,
+    last_overrides: Option<BTreeMap<String, String>>,
+    subscribed: bool,
 }
 
 impl Plugin for Markdawn {
+    fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
+        self.ensure_subscribed();
+        Ok(())
+    }
+
+    fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
+        let mut should_sync = false;
+        for ev in events {
+            match ev {
+                Event::EditorFocused(Some(path)) | Event::FileOpened(path) => {
+                    if Self::is_markdown_path(path) {
+                        self.cache_project_doc(ctx, None, path);
+                        should_sync = true;
+                    }
+                }
+                Event::DocumentChanged(dc) => {
+                    if Self::is_markdown_path(&dc.path) {
+                        self.apply_or_reload_change(ctx, dc);
+                        should_sync = true;
+                    }
+                }
+                Event::FilesChanged(_) => {
+                    self.refresh_project_files(ctx);
+                }
+                Event::Other { kind, .. } if kind == "settings-changed" => {
+                    should_sync = true;
+                }
+                _ => {}
+            }
+        }
+        if should_sync {
+            let _ = self.push_live_preview("markdawn-studio", ctx);
+        }
+    }
+
     fn run_command(
         &mut self,
         id: &str,
@@ -80,11 +130,23 @@ impl Markdawn {
             if Self::is_markdown_path(&path)
                 && let Ok(doc) = editor.document()
             {
+                let same_as_cached = self
+                    .active_doc
+                    .as_ref()
+                    .and_then(|(cp, _, _)| cp.as_deref())
+                    .is_some_and(|cp| cp == path || path.ends_with(&format!("/{cp}")));
+                if same_as_cached
+                    && self.active_doc_version.is_some_and(|v| v > doc.version)
+                    && let Some(cached) = self.active_doc.clone()
+                {
+                    return Ok(cached);
+                }
                 let name = path
                     .rsplit(['/', '\\'])
                     .next()
                     .unwrap_or("document.md")
                     .to_string();
+                self.active_doc_version = Some(doc.version);
                 let resolved = (Some(path), name, doc.text);
                 self.active_doc = Some(resolved.clone());
                 return Ok(resolved);
@@ -147,20 +209,21 @@ impl Markdawn {
         };
         match req {
             WebRequest::Ready => {
+                self.ensure_subscribed();
+                if self.project_files.is_none() {
+                    self.refresh_project_files(ctx);
+                }
                 if let Some(pending) = self.pending_export_json.take() {
                     let _ = host::post_view_message(view, &pending);
                 }
-                if let Ok((path, name, text)) = self.resolve_markdown_source(ctx, None, None) {
-                    let preview_json =
-                        build_preview_payload(ctx, path.as_deref(), &name, &text, None);
-                    let _ = host::post_view_message(view, &preview_json);
-                }
+                let _ = self.push_live_preview(view, ctx);
             }
             WebRequest::RenderPreview {
                 name,
                 text,
                 overrides,
             } => {
+                self.last_overrides = Some(overrides);
                 if let Ok((path, doc_name, doc_text)) =
                     self.resolve_markdown_source(ctx, name, text)
                 {
@@ -169,7 +232,7 @@ impl Markdawn {
                         path.as_deref(),
                         &doc_name,
                         &doc_text,
-                        Some(&overrides),
+                        self.last_overrides.as_ref(),
                     );
                     let _ = host::post_view_message(view, &preview_json);
                 } else {
@@ -185,6 +248,7 @@ impl Markdawn {
                 text,
                 overrides,
             } => {
+                self.last_overrides = Some(overrides.clone());
                 let (path, doc_name, doc_text) =
                     match self.resolve_markdown_source(ctx, name, text) {
                         Ok(res) => res,
@@ -231,6 +295,118 @@ impl Markdawn {
     }
 }
 
+impl Markdawn {
+    fn ensure_subscribed(&mut self) {
+        if self.subscribed {
+            return;
+        }
+        let _ = host::subscribe(EventKind::DocumentChanged);
+        let _ = host::subscribe(EventKind::EditorFocused);
+        let _ = host::subscribe(EventKind::FileOpened);
+        let _ = host::subscribe(EventKind::FilesChanged);
+        let _ = host::subscribe(EventKind::SettingsChanged);
+        self.subscribed = true;
+    }
+
+    fn refresh_project_files(&mut self, ctx: &Invocation) {
+        let projects = ctx
+            .project()
+            .map(|p| vec![p])
+            .unwrap_or_else(|| host::projects().unwrap_or_default());
+        for project in projects {
+            if let Ok(root) = project.root()
+                && let Ok(found) = project.find_files("**/*", 1000)
+            {
+                let norm_root = root.trim_end_matches(['/', '\\']).replace('\\', "/");
+                let rels = found
+                    .into_iter()
+                    .map(|p| {
+                        let np = p.replace('\\', "/");
+                        np.strip_prefix(&norm_root)
+                            .map(|s| s.trim_start_matches('/').to_string())
+                            .unwrap_or(np)
+                    })
+                    .collect();
+                self.project_files = Some(rels);
+                return;
+            }
+        }
+    }
+
+    fn cache_project_doc(&mut self, ctx: &Invocation, project_hint: Option<&str>, path: &str) {
+        let name = path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("document.md")
+            .to_string();
+
+        if let Some(project) = ctx.project()
+            && let Ok(doc) = project.document(path)
+        {
+            self.active_doc = Some((Some(path.to_string()), name, doc.text));
+            self.active_doc_version = Some(doc.version);
+            return;
+        }
+
+        if let Ok(projects) = host::projects() {
+            for project in projects {
+                if let Some(hint) = project_hint
+                    && let Ok(root) = project.root()
+                    && root.trim_end_matches(['/', '\\']) != hint.trim_end_matches(['/', '\\'])
+                {
+                    continue;
+                }
+                if let Ok(doc) = project.document(path) {
+                    self.active_doc = Some((Some(path.to_string()), name, doc.text));
+                    self.active_doc_version = Some(doc.version);
+                    return;
+                }
+            }
+        }
+
+        if let Some(editor) = ctx.editor()
+            && let Ok(doc) = editor.document()
+        {
+            let ep = editor.path();
+            if Self::is_markdown_path(&ep) {
+                self.active_doc = Some((Some(ep), name, doc.text));
+                self.active_doc_version = Some(doc.version);
+            }
+        }
+    }
+
+    fn apply_or_reload_change(&mut self, ctx: &Invocation, dc: &DocumentChanged) {
+        let can_patch = self.active_doc_version == Some(dc.base_version)
+            && self
+                .active_doc
+                .as_ref()
+                .and_then(|(p, _, _)| p.as_deref())
+                .is_some_and(|p| p == dc.path || p.ends_with(&format!("/{}", dc.path)));
+
+        if can_patch
+            && let Some((_, _, ref mut text)) = self.active_doc
+            && apply_utf16_changes(text, &dc.changes)
+        {
+            self.active_doc_version = Some(dc.version);
+            return;
+        }
+        self.cache_project_doc(ctx, dc.project.as_deref(), &dc.path);
+    }
+
+    fn push_live_preview(&mut self, view: &str, ctx: &Invocation) -> Result<(), Error> {
+        let (path, doc_name, doc_text) = self.resolve_markdown_source(ctx, None, None)?;
+        let preview_json = build_preview_payload(
+            ctx,
+            path.as_deref(),
+            &doc_name,
+            &doc_text,
+            self.last_overrides.as_ref(),
+        );
+        let _ = host::post_view_message(view, &preview_json);
+        Ok(())
+    }
+}
+
 impl Views for Markdawn {
     fn render(
         &mut self,
@@ -249,7 +425,97 @@ impl Views for Markdawn {
     }
 }
 
-register_plugin!(Markdawn, views);
+impl DiagnosticsProvider for Markdawn {
+    fn diagnostics(&mut self, doc: &EdDoc) -> Vec<Diagnostic> {
+        let name = doc
+            .path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("document.md")
+            .to_string();
+        self.active_doc = Some((Some(doc.path.clone()), name, doc.text.clone()));
+        self.active_doc_version = Some(doc.version);
+        lint_bridge::build_diagnostics(doc, self.project_files.as_deref())
+    }
+}
+
+impl Providers for Markdawn {
+    fn completion_list(&mut self, doc: &EdDoc, at: Position, _trigger: Option<&str>) -> CompletionList {
+        lint_bridge::build_completions(doc, at, self.project_files.as_deref())
+    }
+
+    fn code_actions(&mut self, doc: &EdDoc, selection: Range) -> Vec<CodeAction> {
+        lint_bridge::build_code_actions(doc, selection, self.project_files.as_deref())
+    }
+}
+
+impl LanguageFeatures for Markdawn {
+    fn format(
+        &mut self,
+        doc: &EdDoc,
+        _range: Option<Range>,
+        options: FormatOptions,
+    ) -> Result<Vec<TextEdit>, Error> {
+        Ok(lint_bridge::build_format_edits(doc, options))
+    }
+
+    fn document_links(&mut self, doc: &EdDoc) -> Vec<DocumentLink> {
+        lint_bridge::build_document_links(doc)
+    }
+
+    fn folding(&mut self, doc: &EdDoc) -> Vec<FoldRange> {
+        lint_bridge::build_folding(doc)
+    }
+
+    fn document_symbols(&mut self, doc: &EdDoc) -> Vec<DocumentSymbol> {
+        lint_bridge::build_document_symbols(doc)
+    }
+}
+
+fn apply_utf16_changes(text: &mut String, changes: &[DocumentTextChange]) -> bool {
+    let mut byte_edits: Vec<(usize, usize, &str)> = Vec::with_capacity(changes.len());
+    for c in changes {
+        let Some(start) = utf16_offset_to_byte(text, c.from) else {
+            return false;
+        };
+        let Some(end) = utf16_offset_to_byte(text, c.to) else {
+            return false;
+        };
+        if start > end {
+            return false;
+        }
+        byte_edits.push((start, end, c.insert.as_str()));
+    }
+    byte_edits.sort_by(|a, b| b.0.cmp(&a.0));
+    for (start, end, insert) in byte_edits {
+        text.replace_range(start..end, insert);
+    }
+    true
+}
+
+fn utf16_offset_to_byte(text: &str, target_units: u32) -> Option<usize> {
+    let mut units = 0u32;
+    for (byte_idx, ch) in text.char_indices() {
+        if units == target_units {
+            return Some(byte_idx);
+        }
+        let w = ch.len_utf16() as u32;
+        if units + w > target_units {
+            return None;
+        }
+        units += w;
+    }
+    (units == target_units).then_some(text.len())
+}
+
+register_plugin!(
+    Markdawn,
+    views,
+    diagnostics,
+    providers,
+    completion_list,
+    language_features
+);
 
 #[cfg(test)]
 mod tests {
@@ -348,5 +614,68 @@ mod tests {
             .unwrap();
         assert_eq!(host.notifications().len(), 1);
         assert!(host.notifications()[0].body.contains("Generated PDF"));
+    }
+
+    #[test]
+    fn live_sync_updates_active_doc_on_focus_event() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.open_editor("/project/NOTES.md", "markdown", "# Live Notes\n\nUpdated", &[]);
+
+        let mut plugin = Markdawn::default();
+        plugin.handle_events(
+            &[Event::EditorFocused(Some("/project/NOTES.md".into()))],
+            &host.invocation(),
+        );
+
+        let cached = plugin.active_doc.as_ref().unwrap();
+        assert_eq!(cached.1, "NOTES.md");
+        assert!(cached.2.contains("Updated"));
+    }
+
+    #[test]
+    fn applies_utf16_document_changed_delta_and_runs_providers() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.open_editor("/project/DOC.md", "markdown", "# Hello", &[]);
+
+        let mut plugin = Markdawn::default();
+        plugin.active_doc = Some((
+            Some("DOC.md".into()),
+            "DOC.md".into(),
+            "# Hello".into(),
+        ));
+        plugin.active_doc_version = Some(1);
+
+        let dc = DocumentChanged {
+            path: "DOC.md".into(),
+            project: None,
+            base_version: 1,
+            version: 2,
+            changes: vec![DocumentTextChange {
+                from: 7,
+                to: 7,
+                insert: " World\n\nSee [x](#missing).".into(),
+            }],
+        };
+        plugin.handle_events(&[Event::DocumentChanged(dc)], &host.invocation());
+        let cached = plugin.active_doc.as_ref().unwrap();
+        assert!(cached.2.contains("# Hello World"));
+        assert_eq!(plugin.active_doc_version, Some(2));
+
+        let ed_doc = EdDoc {
+            path: "/project/DOC.md".into(),
+            language: "markdown".into(),
+            version: 2,
+            text: cached.2.clone(),
+        };
+        let diags = plugin.diagnostics(&ed_doc);
+        assert!(diags.iter().any(|d| d.code.as_deref() == Some("broken-anchor")));
+
+        let comp = plugin.completion_list(&EdDoc {
+            path: "/project/DOC.md".into(),
+            language: "markdown".into(),
+            version: 2,
+            text: "# Hello World\n\nSee [link](#".into(),
+        }, Position::new(2, 12), Some("#"));
+        assert!(comp.items.iter().any(|i| i.label == "#hello-world"));
     }
 }

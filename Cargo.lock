@@ -143,6 +143,7 @@ dependencies = [
  "markdawn-font",
  "markdawn-html",
  "markdawn-layout",
+ "markdawn-lint",
  "markdawn-pdf",
  "markdawn-raster",
  "markdawn-style",
@@ -178,6 +179,13 @@ dependencies = [
  "markdawn-font",
  "markdawn-highlight",
  "markdawn-style",
+]
+
+[[package]]
+name = "markdawn-lint"
+version = "0.1.0"
+dependencies = [
+ "markdawn-ast",
 ]
 
 [[package]]

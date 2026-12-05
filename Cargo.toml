@@ -16,6 +16,7 @@ members = [
     "crates/markdawn-layout",
     "crates/markdawn-pdf",
     "crates/markdawn-raster",
+    "crates/markdawn-lint",
   ]
 resolver = "2"
 
@@ -29,6 +30,7 @@ markdawn-ast = { path = "crates/markdawn-ast" }
 markdawn-font = { path = "crates/markdawn-font" }
 markdawn-html = { path = "crates/markdawn-html" }
 markdawn-layout = { path = "crates/markdawn-layout" }
+markdawn-lint = { path = "crates/markdawn-lint" }
 markdawn-pdf = { path = "crates/markdawn-pdf" }
 markdawn-raster = { path = "crates/markdawn-raster" }
 markdawn-style = { path = "crates/markdawn-style" }
