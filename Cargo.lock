@@ -107,6 +107,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jpeg-decoder"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
+
+[[package]]
 name = "leb128fmt"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -138,6 +144,7 @@ dependencies = [
  "markdawn-html",
  "markdawn-layout",
  "markdawn-pdf",
+ "markdawn-raster",
  "markdawn-style",
  "openidea-plugin",
 ]
@@ -177,6 +184,20 @@ dependencies = [
 name = "markdawn-pdf"
 version = "0.1.0"
 dependencies = [
+ "markdawn-ast",
+ "markdawn-font",
+ "markdawn-layout",
+ "markdawn-style",
+ "miniz_oxide 0.9.1",
+ "png",
+]
+
+[[package]]
+name = "markdawn-raster"
+version = "0.1.0"
+dependencies = [
+ "jpeg-decoder",
+ "markdawn-ast",
  "markdawn-font",
  "markdawn-layout",
  "markdawn-style",

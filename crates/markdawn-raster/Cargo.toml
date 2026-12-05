@@ -1,0 +1,16 @@
+[package]
+name = "markdawn-raster"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[dependencies]
+jpeg-decoder = { version = "0.3", default-features = false }
+markdawn-font = { path = "../markdawn-font" }
+markdawn-layout = { path = "../markdawn-layout" }
+markdawn-style = { path = "../markdawn-style" }
+miniz_oxide = "0.9"
+png = "0.18"
+
+[dev-dependencies]
+markdawn-ast = { path = "../markdawn-ast" }

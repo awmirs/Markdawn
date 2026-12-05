@@ -15,6 +15,7 @@ members = [
     "crates/markdawn-font",
     "crates/markdawn-layout",
     "crates/markdawn-pdf",
+    "crates/markdawn-raster",
   ]
 resolver = "2"
 
@@ -29,6 +30,7 @@ markdawn-font = { path = "crates/markdawn-font" }
 markdawn-html = { path = "crates/markdawn-html" }
 markdawn-layout = { path = "crates/markdawn-layout" }
 markdawn-pdf = { path = "crates/markdawn-pdf" }
+markdawn-raster = { path = "crates/markdawn-raster" }
 markdawn-style = { path = "crates/markdawn-style" }
 openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.57" }
 
