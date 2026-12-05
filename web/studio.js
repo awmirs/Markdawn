@@ -200,6 +200,8 @@
       });
     }
 
+    postToPlugin({ kind: "ready" });
+
     if (window.openidea.document) {
       const doc = await window.openidea.document.get();
       if (doc) {
