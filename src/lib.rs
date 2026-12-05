@@ -18,7 +18,7 @@ use openidea_plugin::providers::{CodeAction, CompletionList, Providers};
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views};
 use openidea_plugin::{
     Context, Diagnostic, DocumentChanged, DocumentTextChange, Error, Event, EventKind,
-    Invocation, NotificationLevel, Plugin, Position, Range, TextEdit, host, register_plugin,
+    Invocation, LogLevel, NotificationLevel, Plugin, Position, Range, TextEdit, host, register_plugin,
 };
 
 #[derive(Default)]
@@ -300,7 +300,23 @@ impl Markdawn {
         if self.subscribed {
             return;
         }
-        let _ = host::subscribe(EventKind::DocumentChanged);
+        if let Err(e) = host::subscribe_paths(
+            "document-changed",
+            &[
+                "*.md",
+                "**/*.md",
+                "*.markdown",
+                "**/*.markdown",
+                "*.mdown",
+                "**/*.mdown",
+                "*.mkd",
+                "**/*.mkd",
+                "*.mkdn",
+                "**/*.mkdn",
+            ],
+        ) {
+            host::log(LogLevel::Warn, &format!("subscribe document-changed: {e}"));
+        }
         let _ = host::subscribe(EventKind::EditorFocused);
         let _ = host::subscribe(EventKind::FileOpened);
         let _ = host::subscribe(EventKind::FilesChanged);
@@ -376,12 +392,17 @@ impl Markdawn {
     }
 
     fn apply_or_reload_change(&mut self, ctx: &Invocation, dc: &DocumentChanged) {
-        let can_patch = self.active_doc_version == Some(dc.base_version)
-            && self
-                .active_doc
-                .as_ref()
-                .and_then(|(p, _, _)| p.as_deref())
-                .is_some_and(|p| p == dc.path || p.ends_with(&format!("/{}", dc.path)));
+        let same_path = self
+            .active_doc
+            .as_ref()
+            .and_then(|(p, _, _)| p.as_deref())
+            .is_some_and(|p| p == dc.path || p.ends_with(&format!("/{}", dc.path)));
+
+        if same_path && self.active_doc_version.is_some_and(|v| v >= dc.version) {
+            return;
+        }
+
+        let can_patch = same_path && self.active_doc_version == Some(dc.base_version);
 
         if can_patch
             && let Some((_, _, ref mut text)) = self.active_doc

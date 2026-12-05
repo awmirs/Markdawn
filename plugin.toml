@@ -6,7 +6,7 @@ license = "Apache-2.0"
 categories = ["tools", "languages"]
 icon = "assets/icon.svg"
 icon-dark = "assets/icon_dark.svg"
-engines.openidea = "^1.5"
+engines.openidea = "^1.6"
 wasm = "dist/plugin.wasm"
 activation = ["on-language:markdown", "on-view:markdawn-studio"]
 
