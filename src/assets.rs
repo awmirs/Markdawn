@@ -50,12 +50,7 @@ impl ProjectAssets {
     }
 
     pub fn load_font_set(&self, style: &DocumentStyle, custom_regular_ttf: Option<&[u8]>) -> FontSet {
-        let is_serif = style.body_font.to_ascii_lowercase().contains("serif");
-        let mut set = if is_serif {
-            FontSet::standard_serif()
-        } else {
-            FontSet::standard_sans()
-        };
+        let mut set = bundled_ttf_font_set();
 
         if let Some(bytes) = custom_regular_ttf
             && let Ok(face) = FontFace::from_ttf(bytes.to_vec())
@@ -111,6 +106,30 @@ impl ImageProvider for ProjectAssets {
         let bytes = self.load_bytes(path)?;
         sniff_embedded_image(bytes)
     }
+}
+
+fn bundled_ttf_font_set() -> FontSet {
+    const SANS_REG: &[u8] = include_bytes!("../assets/fonts/DejaVuSans.ttf");
+    const SANS_BOLD: &[u8] = include_bytes!("../assets/fonts/DejaVuSans-Bold.ttf");
+    const SANS_ITAL: &[u8] = include_bytes!("../assets/fonts/DejaVuSans-Oblique.ttf");
+    const MONO_REG: &[u8] = include_bytes!("../assets/fonts/DejaVuSansMono.ttf");
+
+    let mut set = FontSet::standard_sans();
+    if let Ok(face) = FontFace::from_ttf(SANS_REG.to_vec()) {
+        set.regular = face;
+    }
+    if let Ok(face) = FontFace::from_ttf(SANS_BOLD.to_vec()) {
+        set.bold = face;
+    }
+    if let Ok(face) = FontFace::from_ttf(SANS_ITAL.to_vec()) {
+        set.italic = face;
+    }
+    set.bold_italic = set.bold.clone();
+    if let Ok(face) = FontFace::from_ttf(MONO_REG.to_vec()) {
+        set.mono = face.clone();
+        set.mono_bold = face;
+    }
+    set
 }
 
 pub fn project_root_prefix(project: &Project) -> Option<String> {

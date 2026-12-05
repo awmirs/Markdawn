@@ -14,6 +14,7 @@ use openidea_plugin::{Error, Invocation, NotificationLevel, Plugin, host, regist
 struct Markdawn {
     custom_ttf: Option<Vec<u8>>,
     pending_export_json: Option<String>,
+    active_doc: Option<(Option<String>, String, String)>,
 }
 
 impl Plugin for Markdawn {
@@ -25,14 +26,14 @@ impl Plugin for Markdawn {
     ) -> Result<Option<String>, Error> {
         match id {
             "open.studio" => {
-                host::reveal_view("markdawn-studio")?;
-                if let Some(editor) = ctx.editor()
-                    && let Ok(doc) = editor.document()
-                {
-                    let path = editor.path();
-                    let name = path.rsplit(['/', '\\']).next().unwrap_or("document.md");
-                    let preview_json = build_preview_payload(ctx, Some(&path), name, &doc.text, None);
+                if let Ok((path, name, text)) = self.resolve_markdown_source(ctx, None, None) {
+                    let preview_json =
+                        build_preview_payload(ctx, path.as_deref(), &name, &text, None);
+                    self.pending_export_json = self.pending_export_json.take();
+                    host::reveal_view("markdawn-studio")?;
                     let _ = host::post_view_message("markdawn-studio", &preview_json);
+                } else {
+                    host::reveal_view("markdawn-studio")?;
                 }
                 Ok(None)
             }
@@ -46,23 +47,81 @@ impl Plugin for Markdawn {
 }
 
 impl Markdawn {
+    fn is_markdown_path(path: &str) -> bool {
+        let lower = path.to_ascii_lowercase();
+        lower.ends_with(".md")
+            || lower.ends_with(".markdown")
+            || lower.ends_with(".mdown")
+            || lower.ends_with(".mkd")
+            || lower.ends_with(".mkdn")
+    }
+
+    fn resolve_markdown_source(
+        &mut self,
+        ctx: &Invocation,
+        req_name: Option<String>,
+        req_text: Option<String>,
+    ) -> Result<(Option<String>, String, String), Error> {
+        if let Some(text) = req_text {
+            let path = ctx.editor().map(|e| e.path());
+            let name = req_name.unwrap_or_else(|| {
+                path.as_deref()
+                    .and_then(|p| p.rsplit(['/', '\\']).next())
+                    .unwrap_or("document.md")
+                    .to_string()
+            });
+            let resolved = (path, name, text);
+            self.active_doc = Some(resolved.clone());
+            return Ok(resolved);
+        }
+
+        if let Some(editor) = ctx.editor() {
+            let path = editor.path();
+            if Self::is_markdown_path(&path)
+                && let Ok(doc) = editor.document()
+            {
+                let name = path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or("document.md")
+                    .to_string();
+                let resolved = (Some(path), name, doc.text);
+                self.active_doc = Some(resolved.clone());
+                return Ok(resolved);
+            }
+        }
+
+        if let Some((cached_path, cached_name, cached_text)) = self.active_doc.clone() {
+            if let Some(ref p) = cached_path
+                && let Some(project) = ctx.project()
+                && let Ok(fresh) = project.document(p)
+            {
+                let updated = (Some(p.clone()), cached_name, fresh.text);
+                self.active_doc = Some(updated.clone());
+                return Ok(updated);
+            }
+            return Ok((cached_path, cached_name, cached_text));
+        }
+
+        Err(Error::Failed(
+            "No Markdown (.md) file active. Open a Markdown editor first.".into(),
+        ))
+    }
+
     fn run_export_command(
         &mut self,
         fmt: ExportFormat,
         ctx: &Invocation,
     ) -> Result<Option<String>, Error> {
-        let editor = ctx.editor().ok_or("no active Markdown editor")?;
-        let path = editor.path();
-        let name = path.rsplit(['/', '\\']).next().unwrap_or("document.md");
-        let doc = editor.document()?;
+        let (path, name, text) = self.resolve_markdown_source(ctx, None, None)?;
 
         let _task = host::begin_task(&format!("Exporting {}...", fmt.label()), false);
         let artifact = export_document(
             ctx,
             fmt,
-            Some(&path),
-            name,
-            &doc.text,
+            path.as_deref(),
+            &name,
+            &text,
             None,
             self.custom_ttf.as_deref(),
         )?;
@@ -91,13 +150,9 @@ impl Markdawn {
                 if let Some(pending) = self.pending_export_json.take() {
                     let _ = host::post_view_message(view, &pending);
                 }
-                if let Some(editor) = ctx.editor()
-                    && let Ok(doc) = editor.document()
-                {
-                    let path = editor.path();
-                    let name = path.rsplit(['/', '\\']).next().unwrap_or("document.md");
+                if let Ok((path, name, text)) = self.resolve_markdown_source(ctx, None, None) {
                     let preview_json =
-                        build_preview_payload(ctx, Some(&path), name, &doc.text, None);
+                        build_preview_payload(ctx, path.as_deref(), &name, &text, None);
                     let _ = host::post_view_message(view, &preview_json);
                 }
             }
@@ -106,15 +161,23 @@ impl Markdawn {
                 text,
                 overrides,
             } => {
-                let doc_path = ctx.editor().map(|e| e.path());
-                let preview_json = build_preview_payload(
-                    ctx,
-                    doc_path.as_deref(),
-                    &name,
-                    &text,
-                    Some(&overrides),
-                );
-                let _ = host::post_view_message(view, &preview_json);
+                if let Ok((path, doc_name, doc_text)) =
+                    self.resolve_markdown_source(ctx, name, text)
+                {
+                    let preview_json = build_preview_payload(
+                        ctx,
+                        path.as_deref(),
+                        &doc_name,
+                        &doc_text,
+                        Some(&overrides),
+                    );
+                    let _ = host::post_view_message(view, &preview_json);
+                } else {
+                    let _ = host::post_view_message(
+                        view,
+                        r#"{"kind":"preview","docName":"No Markdown document active","css":"","html":"<p class=\"hint\">Open or focus a <code>.md</code> file, then click ↻ Sync.</p>","stats":"0 words • 0 blocks"}"#,
+                    );
+                }
             }
             WebRequest::Export {
                 format,
@@ -122,14 +185,22 @@ impl Markdawn {
                 text,
                 overrides,
             } => {
-                let doc_path = ctx.editor().map(|e| e.path());
+                let (path, doc_name, doc_text) =
+                    match self.resolve_markdown_source(ctx, name, text) {
+                        Ok(res) => res,
+                        Err(err) => {
+                            host::notify(NotificationLevel::Warning, "Markdawn", &err.to_string());
+                            let _ = host::post_view_message(view, r#"{"kind":"error"}"#);
+                            return Ok(());
+                        }
+                    };
                 let _task = host::begin_task(&format!("Exporting {}...", format.label()), false);
                 match export_document(
                     ctx,
                     format,
-                    doc_path.as_deref(),
-                    &name,
-                    &text,
+                    path.as_deref(),
+                    &doc_name,
+                    &doc_text,
                     Some(&overrides),
                     self.custom_ttf.as_deref(),
                 ) {

@@ -23,6 +23,7 @@ body {
   padding: 8px 12px;
   border-bottom: 1px solid var(--openidea-border, #393b40);
   background: var(--openidea-bg-elevated, #2b2d30);
+  color: var(--openidea-fg, inherit);
   font-size: 12px;
 }
 

@@ -12,7 +12,6 @@ activation = ["on-language:markdown", "on-view:markdawn-studio"]
 
 [capabilities]
 required = ["project.read", "editor.read", "storage", "events"]
-optional = ["project.write", "editor.write"]
 
 [contributes.settings]
 schema = "settings.schema.json"
@@ -26,25 +25,21 @@ category = "Markdawn"
 id = "export.html"
 title = "Markdawn: Export as HTML"
 category = "Markdawn"
-when = "editorFocus"
 
 [[contributes.commands]]
 id = "export.pdf"
 title = "Markdawn: Export as PDF"
 category = "Markdawn"
-when = "editorFocus"
 
 [[contributes.commands]]
 id = "export.png"
 title = "Markdawn: Export as PNG"
 category = "Markdawn"
-when = "editorFocus"
 
 [[contributes.commands]]
 id = "export.jpg"
 title = "Markdawn: Export as JPG"
 category = "Markdawn"
-when = "editorFocus"
 
 [[contributes.views]]
 id = "markdawn-studio"
@@ -85,3 +80,32 @@ submenu = "Markdawn"
 menu = "editor.context"
 command = "export.jpg"
 submenu = "Markdawn"
+
+[[contributes.menus]]
+menu = "editor.title"
+command = "open.studio"
+
+[[contributes.menus]]
+menu = "editorTab.context"
+command = "open.studio"
+submenu = "Markdawn"
+
+[[contributes.menus]]
+menu = "tools"
+command = "open.studio"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export.pdf"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export.png"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export.jpg"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export.html"

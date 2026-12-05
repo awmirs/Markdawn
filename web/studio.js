@@ -3,8 +3,10 @@
   const statsEl = document.getElementById("doc-stats");
   const previewEl = document.getElementById("preview");
   const stylePanel = document.getElementById("style-panel");
+  const btnSync = document.getElementById("btn-sync");
   const btnStyle = document.getElementById("btn-style");
   const btnExport = document.getElementById("btn-export");
+  let hasBoundDocument = false;
   const btnLoadTtf = document.getElementById("btn-load-ttf");
   const btnSaveStyle = document.getElementById("btn-save-mdstyle");
 
@@ -71,12 +73,15 @@
   }
 
   function requestPreview() {
-    postToPlugin({
+    const payload = {
       kind: "render_preview",
-      name: currentDoc.name,
-      text: currentDoc.text,
       overrides: gatherOverrides(),
-    });
+    };
+    if (hasBoundDocument) {
+      payload.name = currentDoc.name;
+      payload.text = currentDoc.text;
+    }
+    postToPlugin(payload);
   }
 
   function base64ToBytes(b64) {
@@ -132,15 +137,20 @@
     el.addEventListener("change", requestPreview);
   });
 
+  btnSync.addEventListener("click", requestPreview);
+
   btnExport.addEventListener("click", function () {
     statsEl.textContent = "Exporting…";
-    postToPlugin({
+    const payload = {
       kind: "export",
       format: ctl.format.value,
-      name: currentDoc.name,
-      text: currentDoc.text,
       overrides: gatherOverrides(),
-    });
+    };
+    if (hasBoundDocument) {
+      payload.name = currentDoc.name;
+      payload.text = currentDoc.text;
+    }
+    postToPlugin(payload);
   });
 
   btnSaveStyle.addEventListener("click", async function () {
@@ -184,6 +194,7 @@
           return;
         }
         if (msg.kind === "preview") {
+          if (msg.docName) docNameEl.textContent = msg.docName;
           styleTag.textContent = msg.css || "";
           previewEl.innerHTML = msg.html || "";
           if (msg.stats) statsEl.textContent = msg.stats;
@@ -200,20 +211,28 @@
       });
     }
 
-    postToPlugin({ kind: "ready" });
-
-    if (window.openidea.document) {
-      const doc = await window.openidea.document.get();
-      if (doc) {
-        currentDoc = { name: doc.name || "document.md", text: doc.text || "" };
-        docNameEl.textContent = currentDoc.name;
-        requestPreview();
+    if (window.openidea.document && typeof window.openidea.document.get === "function") {
+      try {
+        const doc = await window.openidea.document.get();
+        if (doc && typeof doc.text === "string") {
+          hasBoundDocument = true;
+          currentDoc = { name: doc.name || "document.md", text: doc.text };
+          docNameEl.textContent = currentDoc.name;
+          requestPreview();
+        }
+      } catch (_) {}
+      if (typeof window.openidea.document.onChange === "function") {
+        window.openidea.document.onChange(function (update) {
+          if (update && typeof update.text === "string") {
+            hasBoundDocument = true;
+            currentDoc.text = update.text;
+            requestPreview();
+          }
+        });
       }
-      window.openidea.document.onChange(function (update) {
-        currentDoc.text = update.text || "";
-        requestPreview();
-      });
     }
+
+    postToPlugin({ kind: "ready" });
   }
 
   init();

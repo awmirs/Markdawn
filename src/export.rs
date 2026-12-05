@@ -65,7 +65,8 @@ pub fn build_preview_payload(
     let stats = format!("{words} words • {} blocks", parsed.blocks.len());
 
     format!(
-        r#"{{"kind":"preview","css":"{}","html":"{}","stats":"{}"}}"#,
+        r#"{{"kind":"preview","docName":"{}","css":"{}","html":"{}","stats":"{}"}}"#,
+        escape_json(doc_name),
         escape_json(&preview.css),
         escape_json(&preview.body_html),
         escape_json(&stats),
@@ -236,14 +237,14 @@ pub fn escape_json(s: &str) -> String {
 pub enum WebRequest {
     Ready,
     RenderPreview {
-        name: String,
-        text: String,
+        name: Option<String>,
+        text: Option<String>,
         overrides: BTreeMap<String, String>,
     },
     Export {
         format: ExportFormat,
-        name: String,
-        text: String,
+        name: Option<String>,
+        text: Option<String>,
         overrides: BTreeMap<String, String>,
     },
     LoadFont {
@@ -258,8 +259,8 @@ pub fn parse_web_request(raw: &str) -> Option<WebRequest> {
     match kind {
         "ready" => Some(WebRequest::Ready),
         "render_preview" => Some(WebRequest::RenderPreview {
-            name: top.get("name").cloned().unwrap_or_else(|| "document.md".into()),
-            text: top.get("text").cloned().unwrap_or_default(),
+            name: top.get("name").cloned(),
+            text: top.get("text").cloned(),
             overrides: top
                 .get("overrides")
                 .and_then(|s| parse_json_flat_object(s))
@@ -269,8 +270,8 @@ pub fn parse_web_request(raw: &str) -> Option<WebRequest> {
             let fmt = ExportFormat::from_command_or_name(top.get("format")?)?;
             Some(WebRequest::Export {
                 format: fmt,
-                name: top.get("name").cloned().unwrap_or_else(|| "document.md".into()),
-                text: top.get("text").cloned().unwrap_or_default(),
+                name: top.get("name").cloned(),
+                text: top.get("text").cloned(),
                 overrides: top
                     .get("overrides")
                     .and_then(|s| parse_json_flat_object(s))
