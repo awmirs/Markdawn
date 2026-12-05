@@ -95,7 +95,7 @@ pub fn render_pdf(doc: &PageDocument, fonts: &FontSet) -> Result<Vec<u8>, String
 
     let info_id = pdf.add(
         format!(
-            "<< /Title ({}) /Author ({}) /Producer (Markdawn Air-Gapped PDF Engine) >>",
+            "<< /Title ({}) /Author ({}) /Producer (Markdawn PDF Engine) >>",
             escape_pdf_literal(&doc.title),
             escape_pdf_literal(&doc.author)
         )

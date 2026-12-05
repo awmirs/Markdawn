@@ -202,7 +202,7 @@
           if (msg.stats) statsEl.textContent = msg.stats;
           window.scrollTo(sx, sy);
         } else if (msg.kind === "export_ready") {
-          statsEl.textContent = "Air-Gapped";
+          statsEl.textContent = "Exported";
           const data = msg.encoding === "utf8" ? msg.data : base64ToBytes(msg.data);
           await window.openidea.saveFile({
             name: msg.filename,

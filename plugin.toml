@@ -1,7 +1,7 @@
-id = "local.markdawn"
+id = "awmirs.markdawn"
 name = "Markdawn"
 version = "0.1.0"
-description = "Air-gapped Markdown studio with styled HTML, PDF, PNG, and JPG export."
+description = "Self-contained Markdown studio with live preview and styled HTML, PDF, PNG, and JPG export."
 license = "Apache-2.0"
 categories = ["tools", "languages"]
 icon = "assets/icon.svg"

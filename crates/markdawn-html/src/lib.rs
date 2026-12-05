@@ -56,7 +56,7 @@ pub fn render_standalone_html(
             "<head>\n",
             "  <meta charset=\"utf-8\" />\n",
             "  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />\n",
-            "  <meta name=\"generator\" content=\"Markdawn (Air-Gapped)\" />\n",
+            "  <meta name=\"generator\" content=\"Markdawn\" />\n",
             "  <title>{title}</title>\n",
             "  <style>\n{css}\n  </style>\n",
             "</head>\n",

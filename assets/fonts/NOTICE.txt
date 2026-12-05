@@ -1,0 +1,6 @@
+The font files in this directory (DejaVuSans.ttf, DejaVuSans-Bold.ttf,
+DejaVuSans-Oblique.ttf, and DejaVuSansMono.ttf) are from the DejaVu Fonts
+project (https://dejavu-fonts.github.io/), based on Bitstream Vera Fonts.
+
+They are free to redistribute and embed under the Bitstream Vera Fonts /
+Arev Fonts permissive license (see https://dejavu-fonts.github.io/License.html).
