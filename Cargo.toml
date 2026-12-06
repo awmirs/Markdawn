@@ -1,6 +1,6 @@
 [package]
 name = "markdawn"
-version = "0.1.0"
+version = "0.1.1"
 description = "Markdown preview and custom-styled PDF, PNG, JPG, and HTML exporter for OpenIDEA."
 license = "Apache-2.0"
 edition = "2024"

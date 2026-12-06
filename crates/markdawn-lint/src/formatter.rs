@@ -1,4 +1,4 @@
-use markdawn_ast::Alignment;
+use markdawn_ast::{Alignment, Block, BlockKind, LineIndex, parse};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FormatOptions {
@@ -22,6 +22,13 @@ impl Default for FormatOptions {
 pub fn format_markdown(src: &str, opts: &FormatOptions) -> String {
     let normalized = src.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = normalized.split('\n').collect();
+    let parsed = parse(&normalized);
+    let mut protected_lines = vec![false; lines.len()];
+    mark_protected_blocks(&parsed.blocks, &parsed.line_index, &mut protected_lines);
+    for f in &parsed.footnotes {
+        mark_protected_blocks(&f.blocks, &parsed.line_index, &mut protected_lines);
+    }
+
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut i = 0usize;
 
@@ -52,6 +59,14 @@ pub fn format_markdown(src: &str, opts: &FormatOptions) -> String {
 
     while i < lines.len() {
         let line = lines[i];
+
+        // Preserve any AST-classified code (indented or fenced) or math block line verbatim
+        if protected_lines.get(i).copied().unwrap_or(false) {
+            out.push(line.to_string());
+            consecutive_blanks = 0;
+            i += 1;
+            continue;
+        }
 
         // Preserve fenced code blocks verbatim
         if let Some((fch, flen)) = fence {
@@ -97,33 +112,43 @@ pub fn format_markdown(src: &str, opts: &FormatOptions) -> String {
         }
         consecutive_blanks = 0;
 
-        // Format GFM table block if header + separator match
+        // Format GFM table block if header + separator match (never crossing into protected code lines)
         if opts.align_tables
             && i + 1 < lines.len()
+            && !protected_lines.get(i + 1).copied().unwrap_or(false)
             && line.contains('|')
             && let Some(aligns) = parse_separator_row(lines[i + 1])
         {
             let header = split_table_cells(line);
             if header.len() == aligns.len() {
                 let mut rows = Vec::new();
+                let mut has_overwide_row = false;
                 let mut j = i + 2;
                 while j < lines.len() {
                     let cur = lines[j];
-                    if cur.trim().is_empty() || !cur.contains('|') || parse_fence_open(cur).is_some()
+                    if cur.trim().is_empty()
+                        || !cur.contains('|')
+                        || protected_lines.get(j).copied().unwrap_or(false)
+                        || parse_fence_open(cur).is_some()
                     {
                         break;
                     }
                     let mut cells = split_table_cells(cur);
+                    if cells.len() > aligns.len() {
+                        has_overwide_row = true;
+                        break;
+                    }
                     cells.resize(aligns.len(), String::new());
-                    cells.truncate(aligns.len());
                     rows.push(cells);
                     j += 1;
                 }
-                for formatted_row in format_table_lines(&aligns, &header, &rows) {
-                    out.push(formatted_row);
+                if !has_overwide_row {
+                    for formatted_row in format_table_lines(&aligns, &header, &rows) {
+                        out.push(formatted_row);
+                    }
+                    i = j;
+                    continue;
                 }
-                i = j;
-                continue;
             }
         }
 
@@ -375,6 +400,34 @@ fn is_closing_fence(line: &str, ch: u8, open_len: usize) -> bool {
     let trimmed = line.trim();
     let count = trimmed.bytes().take_while(|&b| b == ch).count();
     count >= open_len && count == trimmed.len()
+}
+
+fn mark_protected_blocks(blocks: &[Block], line_index: &LineIndex, protected: &mut [bool]) {
+    for block in blocks {
+        match &block.kind {
+            BlockKind::CodeBlock { .. } | BlockKind::MathBlock(_) => {
+                let start_line = line_index.line_of(block.span.start).saturating_sub(1);
+                let end_off = block.span.end.saturating_sub(1).max(block.span.start);
+                let end_line = line_index.line_of(end_off).saturating_sub(1);
+                for slot in protected
+                    .iter_mut()
+                    .take(end_line.saturating_add(1))
+                    .skip(start_line)
+                {
+                    *slot = true;
+                }
+            }
+            BlockKind::BlockQuote(children) | BlockKind::Callout { blocks: children, .. } => {
+                mark_protected_blocks(children, line_index, protected);
+            }
+            BlockKind::List { items, .. } => {
+                for item in items {
+                    mark_protected_blocks(&item.blocks, line_index, protected);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn normalize_atx_heading(line: &str) -> Option<String> {

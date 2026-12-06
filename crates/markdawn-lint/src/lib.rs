@@ -47,4 +47,16 @@ mod tests {
         assert!(tbl.contains("| Item      | Notes |"));
         assert!(tbl.contains("| Widget, A | ok    |"));
     }
+
+    #[test]
+    fn preserves_indented_code_blocks_and_overwide_rows() {
+        let indented = "    | A | B |\n    |---|---|\n    | x | y | KEEP_ME |\n";
+        assert_eq!(format_markdown(indented, &FormatOptions::default()), indented);
+
+        let nested = "- item\n\n      | A | B |\n      |---|---|\n      | x | y | KEEP_ME |\n";
+        assert_eq!(format_markdown(nested, &FormatOptions::default()), nested);
+
+        let overwide = "| A | B |\n|---|---|\n| 1 | 2 | DO_NOT_DROP |\n";
+        assert!(format_markdown(overwide, &FormatOptions::default()).contains("DO_NOT_DROP"));
+    }
 }

@@ -400,7 +400,6 @@ fn parse_blocks(lines: &[Line<'_>], defs: &BTreeMap<String, LinkDef>) -> Vec<Blo
                 let cur = lines[i];
                 if cur.text.trim().is_empty() {
                     raw_lines.push("");
-                    end = cur.end;
                     i += 1;
                 } else if indent_width(cur.text) >= 4 {
                     raw_lines.push(strip_indent(cur.text, 4).0);

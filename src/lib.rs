@@ -699,4 +699,119 @@ mod tests {
         }, Position::new(2, 12), Some("#"));
         assert!(comp.items.iter().any(|i| i.label == "#hello-world"));
     }
+
+    fn apply_editor_edits(src: &str, edits: &[TextEdit]) -> String {
+        let mut out = src.to_string();
+        let mut byte_edits: Vec<(usize, usize, &str)> = edits
+            .iter()
+            .map(|e| {
+                let s = openidea_plugin::text::offset(&out, e.range.start).unwrap();
+                let end = openidea_plugin::text::offset(&out, e.range.end).unwrap();
+                (s, end, e.text.as_str())
+            })
+            .collect();
+        byte_edits.sort_by(|a, b| b.0.cmp(&a.0));
+        for (s, e, t) in byte_edits {
+            out.replace_range(s..e, t);
+        }
+        out
+    }
+
+    #[test]
+    fn format_provider_preserves_indented_and_fenced_code_while_formatting_tables() {
+        let host = openidea_plugin::mock::MockHost::install();
+        let mut plugin = Markdawn::default();
+        let fmt_opts = FormatOptions {
+            tab_size: 4,
+            insert_spaces: true,
+        };
+
+        // 1. Control: ordinary GFM table is formatted cleanly
+        let table_src = "| A | B |\n|---|---|\n| x | y |\n";
+        host.open_editor("/project/table.md", "markdown", table_src, &[]);
+        let doc = host.invocation().editor().unwrap().document().unwrap();
+        let table_edits = plugin
+            .format(
+                &EdDoc {
+                    path: "/project/table.md".into(),
+                    language: "markdown".into(),
+                    version: doc.version,
+                    text: doc.text.clone(),
+                },
+                None,
+                fmt_opts.clone(),
+            )
+            .unwrap();
+        assert_eq!(table_edits.len(), 1);
+        assert_eq!(
+            apply_editor_edits(&doc.text, &table_edits),
+            "| A   | B   |\n| --- | --- |\n| x   | y   |\n"
+        );
+
+        // 2. Control: fenced code block looking like a table is preserved verbatim
+        let fenced_src = "```markdown\n| A | B |\n|---|---|\n| x | y | KEEP_ME |\n```\n";
+        host.open_editor("/project/fenced.md", "markdown", fenced_src, &[]);
+        let doc = host.invocation().editor().unwrap().document().unwrap();
+        let fenced_edits = plugin
+            .format(
+                &EdDoc {
+                    path: "/project/fenced.md".into(),
+                    language: "markdown".into(),
+                    version: doc.version,
+                    text: doc.text.clone(),
+                },
+                None,
+                fmt_opts.clone(),
+            )
+            .unwrap();
+        assert!(fenced_edits.is_empty());
+        assert_eq!(apply_editor_edits(&doc.text, &fenced_edits), fenced_src);
+
+        // 3. Regression: 4-space indented code block looking like a table preserves indentation and KEEP_ME
+        let indented_src = "    | A | B |\n    |---|---|\n    | x | y | KEEP_ME |\n";
+        host.open_editor("/project/indented.md", "markdown", indented_src, &[]);
+        let doc = host.invocation().editor().unwrap().document().unwrap();
+        let indented_edits = plugin
+            .format(
+                &EdDoc {
+                    path: "/project/indented.md".into(),
+                    language: "markdown".into(),
+                    version: doc.version,
+                    text: doc.text.clone(),
+                },
+                None,
+                fmt_opts.clone(),
+            )
+            .unwrap();
+        assert!(indented_edits.is_empty());
+        assert_eq!(apply_editor_edits(&doc.text, &indented_edits), indented_src);
+
+        // 4. Mixed document: formats the ordinary table while preserving the indented code block verbatim
+        let mixed_src = concat!(
+            "    | A | B |\n",
+            "    |---|---|\n",
+            "    | x | y | KEEP_ME |\n\n",
+            "| Col1 | Col2 |\n",
+            "|---|---|\n",
+            "| a | b |\n",
+        );
+        host.open_editor("/project/mixed.md", "markdown", mixed_src, &[]);
+        let doc = host.invocation().editor().unwrap().document().unwrap();
+        let mixed_edits = plugin
+            .format(
+                &EdDoc {
+                    path: "/project/mixed.md".into(),
+                    language: "markdown".into(),
+                    version: doc.version,
+                    text: doc.text.clone(),
+                },
+                None,
+                fmt_opts,
+            )
+            .unwrap();
+        assert_eq!(mixed_edits.len(), 1);
+        let after = apply_editor_edits(&doc.text, &mixed_edits);
+        assert!(after.contains("    | A | B |\n    |---|---|\n    | x | y | KEEP_ME |\n"));
+        assert!(after.contains("| Col1 | Col2 |\n| ---- | ---- |\n| a    | b    |\n"));
+    }
 }
