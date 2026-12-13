@@ -3,7 +3,10 @@ use std::fmt::Write as _;
 use std::io::Cursor;
 
 use markdawn_font::{FontFace, FontRole, FontSet};
-use markdawn_layout::{DrawOp, EmbeddedImage, ImagePayload, LinkTarget, PageDocument};
+use markdawn_layout::{
+    DrawOp, EmbeddedImage, FillRule, GradientStop, ImagePayload, LineCap, LineJoin, LinkTarget,
+    PageDocument, Paint, PathCmd,
+};
 use miniz_oxide::deflate::compress_to_vec_zlib;
 
 #[derive(Clone)]
@@ -106,11 +109,14 @@ pub fn render_pdf(doc: &PageDocument, fonts: &FontSet) -> Result<Vec<u8>, String
     let mut used_chars: BTreeMap<FontRole, BTreeSet<char>> = BTreeMap::new();
     for page in &doc.pages {
         for op in &page.ops {
-            if let DrawOp::Text { text, role, .. } = op {
-                used_chars
-                    .entry(*role)
-                    .or_default()
-                    .extend(text.chars());
+            match op {
+                DrawOp::Text { text, role, .. } | DrawOp::VectorText { text, role, .. } => {
+                    used_chars
+                        .entry(*role)
+                        .or_default()
+                        .extend(text.chars());
+                }
+                _ => {}
             }
         }
     }
@@ -155,36 +161,57 @@ pub fn render_pdf(doc: &PageDocument, fonts: &FontSet) -> Result<Vec<u8>, String
             font_slots.insert(role, slot);
         }
 
-    // ExtGState for translucent fills/watermarks
-    let mut alpha_states: BTreeMap<u8, usize> = BTreeMap::new();
+    // ExtGState for translucent fills/strokes/watermarks (keyed by (fill_alpha, stroke_alpha))
+    let mut alpha_states: BTreeMap<(u8, u8), usize> = BTreeMap::new();
+    let mut reg_alpha = |pdf: &mut PdfBuilder, fa: u8, sa: u8| {
+        if (fa < 255 || sa < 255) && !alpha_states.contains_key(&(fa, sa)) {
+            let ca = f32::from(fa) / 255.0;
+            let cap = f32::from(sa) / 255.0;
+            let gs_id = pdf.add(
+                format!("<< /Type /ExtGState /ca {ca:.3} /CA {cap:.3} >>").into_bytes(),
+            );
+            alpha_states.insert((fa, sa), gs_id);
+        }
+    };
     for page in &doc.pages {
         for op in &page.ops {
-            let a = match op {
-                DrawOp::FillRect { color, .. }
-                    | DrawOp::StrokeRect { color, .. }
-                    | DrawOp::Line { color, .. }
-                    | DrawOp::Text { color, .. } => color.a,
-                DrawOp::Image { .. } => 255,
-            };
-            if a < 255 && !alpha_states.contains_key(&a) {
-                let ca = f32::from(a) / 255.0;
-                let gs_id = pdf.add(
-                    format!("<< /Type /ExtGState /ca {ca:.3} /CA {ca:.3} >>").into_bytes(),
-                );
-                alpha_states.insert(a, gs_id);
+            match op {
+                DrawOp::FillRect { color, .. } => reg_alpha(&mut pdf, color.a, 255),
+                DrawOp::StrokeRect { color, .. } | DrawOp::Line { color, .. } => {
+                    reg_alpha(&mut pdf, 255, color.a);
+                }
+                DrawOp::Text { color, .. } | DrawOp::VectorText { color, .. } => {
+                    reg_alpha(&mut pdf, color.a, color.a);
+                }
+                DrawOp::Path { fill, stroke, .. } => {
+                    let fa = fill
+                        .as_ref()
+                        .map(|f| f.paint.primary_rgba().a)
+                        .unwrap_or(255);
+                    let sa = stroke
+                        .as_ref()
+                        .map(|s| s.paint.primary_rgba().a)
+                        .unwrap_or(255);
+                    reg_alpha(&mut pdf, fa, sa);
+                }
+                DrawOp::Image { .. } | DrawOp::PushClip { .. } | DrawOp::PopClip => {}
             }
         }
     }
 
-    if !alpha_states.is_empty() && !alpha_states.contains_key(&255) {
+    if !alpha_states.is_empty() && !alpha_states.contains_key(&(255, 255)) {
         let gs_id = pdf.add(b"<< /Type /ExtGState /ca 1.000 /CA 1.000 >>".to_vec());
-        alpha_states.insert(255, gs_id);
+        alpha_states.insert((255, 255), gs_id);
     }
 
-    // Embed images as PDF XObjects
+    // Embed images as PDF XObjects (SVG images are already expanded into vector DrawOps)
     let mut image_obj_ids = Vec::with_capacity(doc.images.len());
     for img in &doc.images {
-        image_obj_ids.push(embed_image_xobject(&mut pdf, img)?);
+        if matches!(img.payload, ImagePayload::Svg(_)) {
+            image_obj_ids.push(0);
+        } else {
+            image_obj_ids.push(embed_image_xobject(&mut pdf, img)?);
+        }
     }
 
     // Pre-allocate Page object IDs so Link annotations and Outlines can reference pages
@@ -202,8 +229,8 @@ pub fn render_pdf(doc: &PageDocument, fonts: &FontSet) -> Result<Vec<u8>, String
     fonts_dict.push_str(">>");
 
     let mut gs_dict = String::from("<< ");
-    for (&alpha, &gs_id) in &alpha_states {
-        let _ = write!(gs_dict, "/GS{alpha} {gs_id} 0 R ");
+    for (&(fa, sa), &gs_id) in &alpha_states {
+        let _ = write!(gs_dict, "/GS_{fa}_{sa} {gs_id} 0 R ");
     }
     gs_dict.push_str(">>");
 
@@ -211,34 +238,32 @@ pub fn render_pdf(doc: &PageDocument, fonts: &FontSet) -> Result<Vec<u8>, String
         let mut stream = String::with_capacity(8192);
         let h = page.height_pt;
         let mut used_imgs = BTreeSet::new();
-        let mut cur_alpha = 255u8;
+        let mut page_shadings: Vec<(String, usize)> = Vec::new();
+        let mut cur_alpha = (255u8, 255u8);
+        let mut alpha_stack: Vec<(u8, u8)> = Vec::new();
 
         for op in &page.ops {
             match op {
-                DrawOp::FillRect { rect, radius: _, color } => {
-                    sync_alpha(&mut stream, &mut cur_alpha, color.a);
+                DrawOp::FillRect { rect, radius, color } => {
+                    sync_alpha(&mut stream, &mut cur_alpha, (color.a, 255));
                     let [r, g, b] = color.to_pdf_rgb();
                     let ry = h - rect.y - rect.h;
-                    let _ = writeln!(
-                        stream,
-                        "{r:.4} {g:.4} {b:.4} rg {:.2} {ry:.2} {:.2} {:.2} re f",
-                        rect.x, rect.w, rect.h
-                    );
+                    let _ = write!(stream, "{r:.4} {g:.4} {b:.4} rg ");
+                    write_rounded_rect_path(&mut stream, rect.x, ry, rect.w, rect.h, *radius);
+                    let _ = writeln!(stream, " f");
                 }
                 DrawOp::StrokeRect {
                     rect,
-                    radius: _,
+                    radius,
                     width,
                     color,
                 } => {
-                    sync_alpha(&mut stream, &mut cur_alpha, color.a);
+                    sync_alpha(&mut stream, &mut cur_alpha, (255, color.a));
                     let [r, g, b] = color.to_pdf_rgb();
                     let ry = h - rect.y - rect.h;
-                    let _ = writeln!(
-                        stream,
-                        "{width:.2} w {r:.4} {g:.4} {b:.4} RG {:.2} {ry:.2} {:.2} {:.2} re S",
-                        rect.x, rect.w, rect.h
-                    );
+                    let _ = write!(stream, "{width:.2} w {r:.4} {g:.4} {b:.4} RG ");
+                    write_rounded_rect_path(&mut stream, rect.x, ry, rect.w, rect.h, *radius);
+                    let _ = writeln!(stream, " S");
                 }
                 DrawOp::Line {
                     x1,
@@ -248,7 +273,7 @@ pub fn render_pdf(doc: &PageDocument, fonts: &FontSet) -> Result<Vec<u8>, String
                     width,
                     color,
                 } => {
-                    sync_alpha(&mut stream, &mut cur_alpha, color.a);
+                    sync_alpha(&mut stream, &mut cur_alpha, (255, color.a));
                     let [r, g, b] = color.to_pdf_rgb();
                     let py1 = h - y1;
                     let py2 = h - y2;
@@ -268,41 +293,84 @@ pub fn render_pdf(doc: &PageDocument, fonts: &FontSet) -> Result<Vec<u8>, String
                     if text.is_empty() {
                         continue;
                     }
-                    sync_alpha(&mut stream, &mut cur_alpha, color.a);
-                    let [r, g, b] = color.to_pdf_rgb();
+                    sync_alpha(&mut stream, &mut cur_alpha, (color.a, color.a));
                     let py = h - baseline_y;
-                    let slot = font_slots
-                        .get(role)
-                        .or_else(|| font_slots.get(&FontRole::Regular))
-                        .unwrap();
-
-                    match slot {
-                        PdfFontSlot::Standard { res_name, .. } => {
-                            let encoded = encode_winansi_literal(text);
+                    emit_pdf_text(
+                        &mut stream,
+                        &font_slots,
+                        fonts,
+                        *role,
+                        *size_pt,
+                        *color,
+                        [1.0, 0.0, 0.0, 1.0],
+                        *x,
+                        py,
+                        text,
+                    );
+                }
+                DrawOp::VectorText {
+                    x,
+                    baseline_y,
+                    linear,
+                    text,
+                    role,
+                    size_pt,
+                    color,
+                    underline,
+                    line_through,
+                } => {
+                    if text.is_empty() {
+                        continue;
+                    }
+                    sync_alpha(&mut stream, &mut cur_alpha, (color.a, color.a));
+                    let py = h - baseline_y;
+                    let tm = [linear[0], -linear[1], -linear[2], linear[3]];
+                    emit_pdf_text(
+                        &mut stream,
+                        &font_slots,
+                        fonts,
+                        *role,
+                        *size_pt,
+                        *color,
+                        tm,
+                        *x,
+                        py,
+                        text,
+                    );
+                    if *underline || *line_through {
+                        let w = fonts.face(*role).measure_text_pt(text, *size_pt);
+                        let [r, g, b] = color.to_pdf_rgb();
+                        let lw = (size_pt * 0.07).max(0.5);
+                        if *underline {
+                            let dy = size_pt * 0.14;
+                            let x1 = x + linear[2] * dy;
+                            let y1 = baseline_y + linear[3] * dy;
+                            let x2 = x1 + linear[0] * w;
+                            let y2 = y1 + linear[1] * w;
                             let _ = writeln!(
                                 stream,
-                                "BT /{res_name} {size_pt:.2} Tf {r:.4} {g:.4} {b:.4} rg {x:.2} {py:.2} Td {encoded} Tj ET"
+                                "{lw:.2} w {r:.4} {g:.4} {b:.4} RG {x1:.2} {:.2} m {x2:.2} {:.2} l S",
+                                h - y1,
+                                h - y2
                             );
                         }
-                        PdfFontSlot::TrueType { res_name, role: r_id, .. } => {
-                            if let FontFace::TrueType(ttf) = fonts.face(*r_id) {
-                                let mut hex = String::with_capacity(text.len() * 4 + 2);
-                                hex.push('<');
-                                for ch in text.chars() {
-                                    let gid = ttf.glyph_index(ch);
-                                    let _ = write!(hex, "{gid:04X}");
-                                }
-                                hex.push('>');
-                                let _ = writeln!(
-                                    stream,
-                                    "BT /{res_name} {size_pt:.2} Tf {r:.4} {g:.4} {b:.4} rg {x:.2} {py:.2} Td {hex} Tj ET"
-                                );
-                            }
+                        if *line_through {
+                            let dy = -size_pt * 0.30;
+                            let x1 = x + linear[2] * dy;
+                            let y1 = baseline_y + linear[3] * dy;
+                            let x2 = x1 + linear[0] * w;
+                            let y2 = y1 + linear[1] * w;
+                            let _ = writeln!(
+                                stream,
+                                "{lw:.2} w {r:.4} {g:.4} {b:.4} RG {x1:.2} {:.2} m {x2:.2} {:.2} l S",
+                                h - y1,
+                                h - y2
+                            );
                         }
                     }
                 }
                 DrawOp::Image { rect, image_idx } => {
-                    sync_alpha(&mut stream, &mut cur_alpha, 255);
+                    sync_alpha(&mut stream, &mut cur_alpha, (255, 255));
                     used_imgs.insert(*image_idx);
                     let ry = h - rect.y - rect.h;
                     let _ = writeln!(
@@ -313,6 +381,87 @@ pub fn render_pdf(doc: &PageDocument, fonts: &FontSet) -> Result<Vec<u8>, String
                         rect.x,
                         image_idx + 1
                     );
+                }
+                DrawOp::PushClip { cmds, rule } => {
+                    alpha_stack.push(cur_alpha);
+                    let _ = writeln!(stream, "q");
+                    write_pdf_path(&mut stream, cmds, h);
+                    match rule {
+                        FillRule::NonZero => {
+                            let _ = writeln!(stream, "W n");
+                        }
+                        FillRule::EvenOdd => {
+                            let _ = writeln!(stream, "W* n");
+                        }
+                    }
+                }
+                DrawOp::PopClip => {
+                    let _ = writeln!(stream, "Q");
+                    cur_alpha = alpha_stack.pop().unwrap_or((255, 255));
+                }
+                DrawOp::Path { cmds, fill, stroke } => {
+                    if cmds.is_empty() || (fill.is_none() && stroke.is_none()) {
+                        continue;
+                    }
+                    let fa = fill
+                        .as_ref()
+                        .map(|f| f.paint.primary_rgba().a)
+                        .unwrap_or(255);
+                    let sa = stroke
+                        .as_ref()
+                        .map(|s| s.paint.primary_rgba().a)
+                        .unwrap_or(255);
+                    sync_alpha(&mut stream, &mut cur_alpha, (fa, sa));
+
+                    let has_grad_fill = matches!(
+                        fill.as_ref().map(|f| &f.paint),
+                        Some(Paint::LinearGradient { .. } | Paint::RadialGradient { .. })
+                    );
+
+                    if has_grad_fill {
+                        if let Some(f) = fill
+                            && let Some(sh_id) = build_pdf_shading(&mut pdf, &f.paint, h)
+                        {
+                            let sh_name = format!("SH{}", page_shadings.len() + 1);
+                            page_shadings.push((sh_name.clone(), sh_id));
+                            let _ = writeln!(stream, "q");
+                            write_pdf_path(&mut stream, cmds, h);
+                            let clip_op = match f.rule {
+                                FillRule::NonZero => "W n",
+                                FillRule::EvenOdd => "W* n",
+                            };
+                            let _ = writeln!(stream, "{clip_op} /{sh_name} sh Q");
+                        }
+                        if let Some(s) = stroke {
+                            let _ = writeln!(stream, "q");
+                            write_stroke_state(&mut stream, s);
+                            write_pdf_path(&mut stream, cmds, h);
+                            let _ = writeln!(stream, "S Q");
+                        }
+                    } else {
+                        let _ = writeln!(stream, "q");
+                        if let Some(f) = fill {
+                            let [r, g, b] = f.paint.primary_rgba().to_pdf_rgb();
+                            let _ = write!(stream, "{r:.4} {g:.4} {b:.4} rg ");
+                        }
+                        if let Some(s) = stroke {
+                            write_stroke_state(&mut stream, s);
+                        }
+                        write_pdf_path(&mut stream, cmds, h);
+                        let paint_op = match (fill.as_ref(), stroke.as_ref()) {
+                            (Some(f), Some(_)) => match f.rule {
+                                FillRule::NonZero => "B",
+                                FillRule::EvenOdd => "B*",
+                            },
+                            (Some(f), None) => match f.rule {
+                                FillRule::NonZero => "f",
+                                FillRule::EvenOdd => "f*",
+                            },
+                            (None, Some(_)) => "S",
+                            (None, None) => "n",
+                        };
+                        let _ = writeln!(stream, " {paint_op} Q");
+                    }
                 }
             }
         }
@@ -331,9 +480,22 @@ pub fn render_pdf(doc: &PageDocument, fonts: &FontSet) -> Result<Vec<u8>, String
         let mut xobj_dict = String::from("<< ");
         for idx in used_imgs {
             let obj_id = image_obj_ids[idx];
-            let _ = write!(xobj_dict, "/Im{} {obj_id} 0 R ", idx + 1);
+            if obj_id != 0 {
+                let _ = write!(xobj_dict, "/Im{} {obj_id} 0 R ", idx + 1);
+            }
         }
         xobj_dict.push_str(">>");
+
+        let shading_entry = if page_shadings.is_empty() {
+            String::new()
+        } else {
+            let mut s = String::from(" /Shading << ");
+            for (name, id) in &page_shadings {
+                let _ = write!(s, "/{name} {id} 0 R ");
+            }
+            s.push_str(">>");
+            s
+        };
 
         // Clickable Link Annotations
         let mut annot_ids = Vec::new();
@@ -375,7 +537,7 @@ pub fn render_pdf(doc: &PageDocument, fonts: &FontSet) -> Result<Vec<u8>, String
         };
 
         let page_dict = format!(
-            "<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {:.2} {:.2}] /Resources << /Font {fonts_dict} /ExtGState {gs_dict} /XObject {xobj_dict} >> /Contents {content_id} 0 R {annots_entry} >>",
+            "<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 {:.2} {:.2}] /Resources << /Font {fonts_dict} /ExtGState {gs_dict} /XObject {xobj_dict}{shading_entry} >> /Contents {content_id} 0 R {annots_entry} >>",
             page.width_pt, page.height_pt
         );
         pdf.set(page_obj_ids[p_idx], page_dict.into_bytes());
@@ -407,16 +569,279 @@ pub fn render_pdf(doc: &PageDocument, fonts: &FontSet) -> Result<Vec<u8>, String
     Ok(pdf.finish(catalog_id, info_id))
 }
 
-fn sync_alpha(stream: &mut String, cur_alpha: &mut u8, next: u8) {
+fn sync_alpha(stream: &mut String, cur_alpha: &mut (u8, u8), next: (u8, u8)) {
     if *cur_alpha != next {
-        if next == 255 {
-            // Reset default 1.0 alpha via inline state if we had gs; allocate GS255 or just ignore when 255 isn't mapped
-            let _ = writeln!(stream, "/GS255 gs");
-        } else {
-            let _ = writeln!(stream, "/GS{next} gs");
-        }
+        let (fa, sa) = next;
+        let _ = writeln!(stream, "/GS_{fa}_{sa} gs");
         *cur_alpha = next;
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_pdf_text(
+    stream: &mut String,
+    font_slots: &BTreeMap<FontRole, PdfFontSlot>,
+    fonts: &FontSet,
+    role: FontRole,
+    size_pt: f32,
+    color: markdawn_style::Rgba,
+    tm: [f32; 4],
+    x: f32,
+    py: f32,
+    text: &str,
+) {
+    let [r, g, b] = color.to_pdf_rgb();
+    let slot = font_slots
+        .get(&role)
+        .or_else(|| font_slots.get(&FontRole::Regular))
+        .unwrap();
+
+    match slot {
+        PdfFontSlot::Standard { res_name, .. } => {
+            let encoded = encode_winansi_literal(text);
+            let _ = writeln!(
+                stream,
+                "BT /{res_name} {size_pt:.2} Tf {r:.4} {g:.4} {b:.4} rg {:.4} {:.4} {:.4} {:.4} {x:.2} {py:.2} Tm {encoded} Tj ET",
+                tm[0], tm[1], tm[2], tm[3]
+            );
+        }
+        PdfFontSlot::TrueType {
+            res_name,
+            role: r_id,
+            ..
+        } => {
+            if let FontFace::TrueType(ttf) = fonts.face(*r_id) {
+                let mut hex = String::with_capacity(text.len() * 4 + 2);
+                hex.push('<');
+                for ch in text.chars() {
+                    let gid = ttf.glyph_index(ch);
+                    let _ = write!(hex, "{gid:04X}");
+                }
+                hex.push('>');
+                let _ = writeln!(
+                    stream,
+                    "BT /{res_name} {size_pt:.2} Tf {r:.4} {g:.4} {b:.4} rg {:.4} {:.4} {:.4} {:.4} {x:.2} {py:.2} Tm {hex} Tj ET",
+                    tm[0], tm[1], tm[2], tm[3]
+                );
+            }
+        }
+    }
+}
+
+fn write_rounded_rect_path(stream: &mut String, x: f32, ry: f32, w: f32, h: f32, radius: f32) {
+    let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
+    if r <= 0.15 {
+        let _ = write!(stream, "{x:.2} {ry:.2} {w:.2} {h:.2} re");
+        return;
+    }
+    let k = r * 0.552_284_8;
+    let x1 = x + r;
+    let x2 = x + w - r;
+    let x3 = x + w;
+    let y1 = ry + r;
+    let y2 = ry + h - r;
+    let y3 = ry + h;
+    let _ = write!(stream, "{x1:.2} {ry:.2} m {x2:.2} {ry:.2} l ");
+    let _ = write!(
+        stream,
+        "{:.2} {ry:.2} {x3:.2} {:.2} {x3:.2} {y1:.2} c ",
+        x2 + k,
+        y1 - k
+    );
+    let _ = write!(
+        stream,
+        "{x3:.2} {y2:.2} l {x3:.2} {:.2} {:.2} {y3:.2} {x2:.2} {y3:.2} c ",
+        y2 + k,
+        x2 + k
+    );
+    let _ = write!(
+        stream,
+        "{x1:.2} {y3:.2} l {:.2} {y3:.2} {x:.2} {:.2} {x:.2} {y2:.2} c ",
+        x1 - k,
+        y2 + k
+    );
+    let _ = write!(
+        stream,
+        "{x:.2} {y1:.2} l {x:.2} {:.2} {:.2} {ry:.2} {x1:.2} {ry:.2} c h",
+        y1 - k,
+        x1 - k
+    );
+}
+
+fn write_stroke_state(stream: &mut String, s: &markdawn_layout::PathStroke) {
+    let [r, g, b] = s.paint.primary_rgba().to_pdf_rgb();
+    let cap = match s.cap {
+        LineCap::Butt => 0,
+        LineCap::Round => 1,
+        LineCap::Square => 2,
+    };
+    let join = match s.join {
+        LineJoin::Miter => 0,
+        LineJoin::Round => 1,
+        LineJoin::Bevel => 2,
+    };
+    let _ = write!(
+        stream,
+        "{:.2} w {cap} J {join} j {:.2} M {r:.4} {g:.4} {b:.4} RG ",
+        s.width,
+        s.miter_limit.max(1.0)
+    );
+    if !s.dash_array.is_empty() {
+        stream.push('[');
+        for (i, d) in s.dash_array.iter().enumerate() {
+            if i > 0 {
+                stream.push(' ');
+            }
+            let _ = write!(stream, "{d:.2}");
+        }
+        let _ = write!(stream, "] {:.2} d ", s.dash_offset);
+    }
+}
+
+fn write_pdf_path(stream: &mut String, cmds: &[PathCmd], page_h: f32) {
+    let mut cur = (0.0f32, 0.0f32);
+    for &cmd in cmds {
+        match cmd {
+            PathCmd::MoveTo(x, y) => {
+                let _ = write!(stream, "{x:.2} {:.2} m ", page_h - y);
+                cur = (x, y);
+            }
+            PathCmd::LineTo(x, y) => {
+                let _ = write!(stream, "{x:.2} {:.2} l ", page_h - y);
+                cur = (x, y);
+            }
+            PathCmd::QuadTo(cx, cy, x, y) => {
+                let cp1x = cur.0 + (2.0 / 3.0) * (cx - cur.0);
+                let cp1y = cur.1 + (2.0 / 3.0) * (cy - cur.1);
+                let cp2x = x + (2.0 / 3.0) * (cx - x);
+                let cp2y = y + (2.0 / 3.0) * (cy - y);
+                let _ = write!(
+                    stream,
+                    "{cp1x:.2} {:.2} {cp2x:.2} {:.2} {x:.2} {:.2} c ",
+                    page_h - cp1y,
+                    page_h - cp2y,
+                    page_h - y
+                );
+                cur = (x, y);
+            }
+            PathCmd::CubicTo(cx1, cy1, cx2, cy2, x, y) => {
+                let _ = write!(
+                    stream,
+                    "{cx1:.2} {:.2} {cx2:.2} {:.2} {x:.2} {:.2} c ",
+                    page_h - cy1,
+                    page_h - cy2,
+                    page_h - y
+                );
+                cur = (x, y);
+            }
+            PathCmd::Close => {
+                stream.push_str("h ");
+            }
+        }
+    }
+}
+
+fn build_pdf_shading(pdf: &mut PdfBuilder, paint: &Paint, page_h: f32) -> Option<usize> {
+    let (stops, is_linear, coords) = match paint {
+        Paint::LinearGradient {
+            x1,
+            y1,
+            x2,
+            y2,
+            stops,
+        } => (stops, true, [*x1, page_h - *y1, *x2, page_h - *y2, 0.0, 0.0]),
+        Paint::RadialGradient { cx, cy, r, stops } => (
+            stops,
+            false,
+            [*cx, page_h - *cy, 0.0, *cx, page_h - *cy, (*r).max(0.01)],
+        ),
+        Paint::Solid(_) => return None,
+    };
+
+    if stops.is_empty() {
+        return None;
+    }
+    let mut norm: Vec<GradientStop> = stops.clone();
+    norm.sort_by(|a, b| a.offset.total_cmp(&b.offset));
+    if norm[0].offset > 0.0 {
+        norm.insert(
+            0,
+            GradientStop {
+                offset: 0.0,
+                color: norm[0].color,
+            },
+        );
+    }
+    if norm.last().unwrap().offset < 1.0 {
+        norm.push(GradientStop {
+            offset: 1.0,
+            color: norm.last().unwrap().color,
+        });
+    }
+    if norm.len() < 2 {
+        norm.push(norm[0]);
+    }
+
+    let fn_id = if norm.len() == 2 {
+        let c0 = norm[0].color.to_pdf_rgb();
+        let c1 = norm[1].color.to_pdf_rgb();
+        pdf.add(
+            format!(
+                "<< /FunctionType 2 /Domain [0 1] /C0 [{:.4} {:.4} {:.4}] /C1 [{:.4} {:.4} {:.4}] /N 1 >>",
+                c0[0], c0[1], c0[2], c1[0], c1[1], c1[2]
+            )
+            .into_bytes(),
+        )
+    } else {
+        let mut sub_fns = Vec::new();
+        let mut bounds = Vec::new();
+        let mut encode = Vec::new();
+        for i in 0..norm.len() - 1 {
+            let c0 = norm[i].color.to_pdf_rgb();
+            let c1 = norm[i + 1].color.to_pdf_rgb();
+            let fid = pdf.add(
+                format!(
+                    "<< /FunctionType 2 /Domain [0 1] /C0 [{:.4} {:.4} {:.4}] /C1 [{:.4} {:.4} {:.4}] /N 1 >>",
+                    c0[0], c0[1], c0[2], c1[0], c1[1], c1[2]
+                )
+                .into_bytes(),
+            );
+            sub_fns.push(format!("{fid} 0 R"));
+            encode.push("0 1");
+            if i + 1 < norm.len() - 1 {
+                let mut b = norm[i + 1].offset;
+                if let Some(&prev) = bounds.last()
+                    && b <= prev
+                {
+                    b = (prev + 0.0001).min(0.9999);
+                }
+                bounds.push(b);
+            }
+        }
+        let b_str: Vec<String> = bounds.iter().map(|v| format!("{v:.4}")).collect();
+        pdf.add(
+            format!(
+                "<< /FunctionType 3 /Domain [0 1] /Functions [{}] /Bounds [{}] /Encode [{}] >>",
+                sub_fns.join(" "),
+                b_str.join(" "),
+                encode.join(" ")
+            )
+            .into_bytes(),
+        )
+    };
+
+    let sh_body = if is_linear {
+        format!(
+            "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [{:.2} {:.2} {:.2} {:.2}] /Function {fn_id} 0 R /Extend [true true] >>",
+            coords[0], coords[1], coords[2], coords[3]
+        )
+    } else {
+        format!(
+            "<< /ShadingType 3 /ColorSpace /DeviceRGB /Coords [{:.2} {:.2} {:.2} {:.2} {:.2} {:.2}] /Function {fn_id} 0 R /Extend [true true] >>",
+            coords[0], coords[1], coords[2], coords[3], coords[4], coords[5]
+        )
+    };
+    Some(pdf.add(sh_body.into_bytes()))
 }
 
 fn build_outlines(
@@ -590,6 +1015,7 @@ fn embed_image_xobject(pdf: &mut PdfBuilder, img: &EmbeddedImage) -> Result<usiz
             height,
             pixels,
         } => embed_rgba_xobject(pdf, *width, *height, pixels),
+        ImagePayload::Svg(_) => Err("SVG image must be vector-expanded before PDF embedding".into()),
     }
 }
 
@@ -755,6 +1181,59 @@ mod tests {
     use markdawn_font::FontSet;
     use markdawn_layout::{NoopImageProvider, layout_document};
     use markdawn_style::{DocumentStyle, TemplateVars};
+
+    #[test]
+    fn generates_valid_pdf_with_svg_vector_paths_gradients_and_clips() {
+        let md = r##"
+# SVG PDF Test
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" width="120" height="60">
+  <defs>
+    <linearGradient id="g"><stop offset="0%" stop-color="#ff0000"/><stop offset="100%" stop-color="#00ff00"/></linearGradient>
+  </defs>
+  <rect x="4" y="4" width="112" height="52" rx="8" fill="url(#g)" stroke="#111" stroke-width="2" stroke-dasharray="4 2"/>
+  <text x="60" y="34" text-anchor="middle">Vector</text>
+</svg>
+"##;
+        let doc = markdawn_ast::parse(md);
+        let style = markdawn_style::DocumentStyle::default();
+        let fonts = FontSet::standard_sans();
+        let paged = markdawn_layout::layout_document(
+            &doc,
+            &style,
+            &fonts,
+            &markdawn_style::TemplateVars::default(),
+            &markdawn_layout::NoopImageProvider,
+        );
+        let bytes = render_pdf(&paged, &fonts).expect("SVG PDF render should succeed");
+        let raw = String::from_utf8_lossy(&bytes);
+        assert!(raw.starts_with("%PDF-1.7"));
+        assert!(raw.contains("/ShadingType 2"), "expected axial gradient shading object");
+        assert!(raw.contains("/ExtGState"), "expected ExtGState");
+    }
+
+    #[test]
+    fn renders_mermaid_flowchart_sequence_and_pie_into_pdf() {
+        let md = concat!(
+            "# Architecture\n\n",
+            "```mermaid\nflowchart LR\n  A([Client]) --> B{API}\n  B --> C[(DB)]\n```\n\n",
+            "```mermaid\nsequenceDiagram\n  Client->>API: GET /data\n  API-->>Client: 200 OK\n```\n\n",
+            "```mermaid\npie\n  \"Rust\" : 80\n  \"Other\" : 20\n```\n"
+        );
+        let doc = markdawn_ast::parse(md);
+        let style = markdawn_style::DocumentStyle::default();
+        let fonts = FontSet::standard_sans();
+        let paged = markdawn_layout::layout_document(
+            &doc,
+            &style,
+            &fonts,
+            &markdawn_style::TemplateVars::default(),
+            &markdawn_layout::NoopImageProvider,
+        );
+        let bytes = render_pdf(&paged, &fonts).expect("Mermaid PDF render should succeed");
+        assert!(bytes.starts_with(b"%PDF-1.7"));
+        assert!(bytes.len() > 2000);
+    }
 
     #[test]
     fn generates_valid_pdf_with_bookmarks_links_and_flate_streams() {

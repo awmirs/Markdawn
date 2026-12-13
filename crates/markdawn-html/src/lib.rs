@@ -3,6 +3,8 @@ mod math;
 use markdawn_ast::{
     Alignment, Block, BlockKind, CalloutKind, Document, HeadingEntry, Inline, plain_text,
 };
+use markdawn_diagram::{is_diagram_fence, render_mermaid_svg_inline};
+use markdawn_font::FontSet;
 use markdawn_highlight::{TokenKind, tokenize};
 use markdawn_style::{DocumentStyle, TemplateVars, expand_template};
 
@@ -30,6 +32,16 @@ pub fn render_standalone_html(
     vars: &TemplateVars,
     assets: &dyn AssetResolver,
 ) -> String {
+    render_standalone_html_with_fonts(doc, style, vars, assets, &FontSet::standard_sans())
+}
+
+pub fn render_standalone_html_with_fonts(
+    doc: &Document,
+    style: &DocumentStyle,
+    vars: &TemplateVars,
+    assets: &dyn AssetResolver,
+    fonts: &FontSet,
+) -> String {
     let title = doc
         .front_matter
         .as_ref()
@@ -42,7 +54,7 @@ pub fn render_standalone_html(
         });
 
     let css = build_stylesheet(style, vars);
-    let body = render_body(doc, style, assets);
+    let body = render_body(doc, style, assets, fonts);
     let watermark_html = style
         .watermark
         .as_ref()
@@ -79,9 +91,19 @@ pub fn render_preview(
     vars: &TemplateVars,
     assets: &dyn AssetResolver,
 ) -> PreviewRender {
+    render_preview_with_fonts(doc, style, vars, assets, &FontSet::standard_sans())
+}
+
+pub fn render_preview_with_fonts(
+    doc: &Document,
+    style: &DocumentStyle,
+    vars: &TemplateVars,
+    assets: &dyn AssetResolver,
+    fonts: &FontSet,
+) -> PreviewRender {
     PreviewRender {
         css: build_stylesheet(style, vars),
-        body_html: render_body(doc, style, assets),
+        body_html: render_body(doc, style, assets, fonts),
         headings: doc.headings.clone(),
     }
 }
@@ -104,6 +126,14 @@ fn detect_mime(bytes: &[u8], path: &str) -> &'static str {
     }
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return "image/webp";
+    }
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(256)]);
+    let trimmed = head.trim_start_matches('\u{FEFF}').trim_start();
+    if trimmed.starts_with("<svg")
+        || ((trimmed.starts_with("<?xml") || trimmed.starts_with("<!DOCTYPE"))
+            && trimmed.contains("<svg"))
+    {
+        return "image/svg+xml";
     }
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".svg") {
@@ -298,6 +328,12 @@ fn build_stylesheet(style: &DocumentStyle, vars: &TemplateVars) -> String {
         th {{ background: var(--md-th-bg); font-weight: 600; }}
         tbody tr:nth-child(even) {{ background: var(--md-tr-stripe); }}
         img {{ max-width: 100%; height: auto; border-radius: 4px; }}
+        .markdawn-doc svg, .markdawn-doc canvas.md-svg-bmp {{ max-width: 100%; height: auto; }}
+        .md-diagram {{ margin: 18px 0; text-align: center; page-break-inside: avoid; contain: layout style; }}
+        .md-diagram svg, .md-diagram canvas {{ max-width: {diag_max_w}%; height: auto; display: inline-block; }}
+        .md-diagram svg text {{ font-family: {body_font}; }}
+        .md-diagram svg text.m {{ font-family: {mono_font}; }}
+        .md-diagram-error {{ padding: 10px 14px; border: 1px solid #cf222e; border-radius: 6px; color: #cf222e; background: var(--md-quote-bg); text-align: left; font-size: 0.92em; }}
         hr {{ border: 0; border-top: 1px solid var(--md-border); margin: 22px 0; }}
         .md-pagebreak {{ page-break-after: always; break-after: page; height: 0; }}
         .md-math-block {{ text-align: center; margin: 14px 0; font-size: 1.08em; }}
@@ -356,11 +392,17 @@ fn build_stylesheet(style: &DocumentStyle, vars: &TemplateVars) -> String {
         h5 = style.heading_scales[4],
         h6 = style.heading_scales[5],
         p_space = style.paragraph_spacing_pt,
+        diag_max_w = style.diagram.max_width_pct.clamp(25, 100),
         custom_css = style.custom_css,
     )
 }
 
-fn render_body(doc: &Document, style: &DocumentStyle, assets: &dyn AssetResolver) -> String {
+fn render_body(
+    doc: &Document,
+    style: &DocumentStyle,
+    assets: &dyn AssetResolver,
+    fonts: &FontSet,
+) -> String {
     let mut out = String::new();
 
     if style.cover_page
@@ -409,6 +451,7 @@ fn render_body(doc: &Document, style: &DocumentStyle, assets: &dyn AssetResolver
             doc,
             style,
             assets,
+            fonts,
             &heading_numbers,
             &mut h_idx,
             &mut out,
@@ -421,7 +464,7 @@ fn render_body(doc: &Document, style: &DocumentStyle, assets: &dyn AssetResolver
             let id = escape_html(&f.id);
             out.push_str(&format!("<li id=\"fn-{id}\">"));
             for b in &f.blocks {
-                render_block(b, doc, style, assets, &heading_numbers, &mut h_idx, &mut out);
+                render_block(b, doc, style, assets, fonts, &heading_numbers, &mut h_idx, &mut out);
             }
             out.push_str(&format!(" <a href=\"#fnref-{id}\">↩</a></li>\n"));
         }
@@ -431,11 +474,13 @@ fn render_body(doc: &Document, style: &DocumentStyle, assets: &dyn AssetResolver
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_block(
     block: &Block,
     doc: &Document,
     style: &DocumentStyle,
     assets: &dyn AssetResolver,
+    fonts: &FontSet,
     heading_numbers: &[String],
     h_idx: &mut usize,
     out: &mut String,
@@ -467,10 +512,17 @@ fn render_block(
             ));
         }
         BlockKind::CodeBlock { info, code, .. } => {
-            out.push_str(&format!(
-                "<pre data-source-line=\"{line}\"><code>{}</code></pre>\n",
-                render_code(code, info.as_deref(), style.code_line_numbers)
-            ));
+            if is_diagram_fence(info.as_deref()) {
+                let svg = render_mermaid_svg_inline(code, style, fonts);
+                out.push_str(&format!(
+                    "<figure class=\"md-diagram md-mermaid\" data-source-line=\"{line}\">{svg}</figure>\n"
+                ));
+            } else {
+                out.push_str(&format!(
+                    "<pre data-source-line=\"{line}\"><code>{}</code></pre>\n",
+                    render_code(code, info.as_deref(), style.code_line_numbers)
+                ));
+            }
         }
         BlockKind::MathBlock(tex) => {
             out.push_str(&format!(
@@ -481,7 +533,7 @@ fn render_block(
         BlockKind::BlockQuote(children) => {
             out.push_str(&format!("<blockquote data-source-line=\"{line}\">\n"));
             for c in children {
-                render_block(c, doc, style, assets, heading_numbers, h_idx, out);
+                render_block(c, doc, style, assets, fonts, heading_numbers, h_idx, out);
             }
             out.push_str("</blockquote>\n");
         }
@@ -503,7 +555,7 @@ fn render_block(
                 escape_html(heading)
             ));
             for c in blocks {
-                render_block(c, doc, style, assets, heading_numbers, h_idx, out);
+                render_block(c, doc, style, assets, fonts, heading_numbers, h_idx, out);
             }
             out.push_str("</div>\n");
         }
@@ -535,7 +587,7 @@ fn render_block(
                     out.push_str(&render_inlines(inlines, assets));
                 } else {
                     for b in &item.blocks {
-                        render_block(b, doc, style, assets, heading_numbers, h_idx, out);
+                        render_block(b, doc, style, assets, fonts, heading_numbers, h_idx, out);
                     }
                 }
                 out.push_str("</li>\n");
@@ -570,14 +622,8 @@ fn render_block(
             out.push_str("<div class=\"md-pagebreak\"></div>\n");
         }
         BlockKind::HtmlBlock(raw) => {
-            // Preserve structural safe comments or render preformatted if unknown
-            if raw.trim_start().starts_with("<!--") {
-                out.push_str(raw);
-                out.push('\n');
-            } else {
-                out.push_str(raw);
-                out.push('\n');
-            }
+            out.push_str(raw);
+            out.push('\n');
         }
     }
 }
@@ -810,5 +856,17 @@ mod tests {
         assert!(html.contains("md-frac"));
         assert!(html.contains("tok-kw"));
         assert!(html.contains("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn renders_mermaid_diagram_as_inline_svg_figure() {
+        let md = "```mermaid\nflowchart LR\n  A[API] --> B[DB]\n```\n";
+        let doc = parse(md);
+        let style = DocumentStyle::preset("github-dark");
+        let html = render_standalone_html(&doc, &style, &TemplateVars::default(), &NoopAssetResolver);
+        assert!(html.contains("md-diagram md-mermaid"));
+        assert!(html.contains("<svg"));
+        assert!(html.contains("API"));
+        assert!(html.contains("DB"));
     }
 }

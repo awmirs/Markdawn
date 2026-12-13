@@ -1,6 +1,9 @@
+use std::sync::OnceLock;
+
 use markdawn_font::{FontFace, FontSet};
 use markdawn_html::{AssetResolver, encode_data_uri};
 use markdawn_layout::{EmbeddedImage, ImageProvider, sniff_embedded_image};
+use markdawn_svg::base64_decode;
 use markdawn_style::DocumentStyle;
 use openidea_plugin::host::Project;
 
@@ -93,43 +96,89 @@ impl ProjectAssets {
 
 impl AssetResolver for ProjectAssets {
     fn resolve_data_uri(&self, path: &str) -> Option<String> {
+        let trimmed = path.trim();
+        if trimmed.starts_with("data:") {
+            return Some(trimmed.to_string());
+        }
         if !self.inline_images {
             return None;
         }
-        let bytes = self.load_bytes(path)?;
-        Some(encode_data_uri(&bytes, path))
+        let bytes = self.load_bytes(trimmed)?;
+        Some(encode_data_uri(&bytes, trimmed))
     }
 }
 
 impl ImageProvider for ProjectAssets {
     fn load_image(&self, path: &str) -> Option<EmbeddedImage> {
-        let bytes = self.load_bytes(path)?;
+        let trimmed = path.trim();
+        let bytes = if trimmed.starts_with("data:") {
+            decode_data_uri_bytes(trimmed)?
+        } else {
+            self.load_bytes(trimmed)?
+        };
         sniff_embedded_image(bytes)
     }
 }
 
-fn bundled_ttf_font_set() -> FontSet {
-    const SANS_REG: &[u8] = include_bytes!("../assets/fonts/DejaVuSans.ttf");
-    const SANS_BOLD: &[u8] = include_bytes!("../assets/fonts/DejaVuSans-Bold.ttf");
-    const SANS_ITAL: &[u8] = include_bytes!("../assets/fonts/DejaVuSans-Oblique.ttf");
-    const MONO_REG: &[u8] = include_bytes!("../assets/fonts/DejaVuSansMono.ttf");
+fn decode_data_uri_bytes(uri: &str) -> Option<Vec<u8>> {
+    let rest = uri.strip_prefix("data:")?;
+    let (meta, data) = rest.split_once(',')?;
+    if meta.contains(";base64") {
+        base64_decode(data)
+    } else if meta.to_ascii_lowercase().contains("svg") {
+        Some(percent_decode(data))
+    } else {
+        None
+    }
+}
 
-    let mut set = FontSet::standard_sans();
-    if let Ok(face) = FontFace::from_ttf(SANS_REG.to_vec()) {
-        set.regular = face;
+fn percent_decode(input: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(val) = u8::from_str_radix(hex, 16)
+        {
+            out.push(val);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
     }
-    if let Ok(face) = FontFace::from_ttf(SANS_BOLD.to_vec()) {
-        set.bold = face;
-    }
-    if let Ok(face) = FontFace::from_ttf(SANS_ITAL.to_vec()) {
-        set.italic = face;
-    }
-    set.bold_italic = set.bold.clone();
-    if let Ok(face) = FontFace::from_ttf(MONO_REG.to_vec()) {
-        set.mono = face.clone();
-        set.mono_bold = face;
-    }
-    set
+    out
+}
+
+fn bundled_ttf_font_set() -> FontSet {
+    static BUNDLED: OnceLock<FontSet> = OnceLock::new();
+    BUNDLED
+        .get_or_init(|| {
+            const SANS_REG: &[u8] = include_bytes!("../assets/fonts/DejaVuSans.ttf");
+            const SANS_BOLD: &[u8] = include_bytes!("../assets/fonts/DejaVuSans-Bold.ttf");
+            const SANS_ITAL: &[u8] = include_bytes!("../assets/fonts/DejaVuSans-Oblique.ttf");
+            const MONO_REG: &[u8] = include_bytes!("../assets/fonts/DejaVuSansMono.ttf");
+
+            let mut set = FontSet::standard_sans();
+            if let Ok(face) = FontFace::from_ttf(SANS_REG.to_vec()) {
+                set.regular = face;
+            }
+            if let Ok(face) = FontFace::from_ttf(SANS_BOLD.to_vec()) {
+                set.bold = face;
+            }
+            if let Ok(face) = FontFace::from_ttf(SANS_ITAL.to_vec()) {
+                set.italic = face;
+            }
+            set.bold_italic = set.bold.clone();
+            if let Ok(face) = FontFace::from_ttf(MONO_REG.to_vec()) {
+                set.mono = face.clone();
+                set.mono_bold = face;
+            }
+            set
+        })
+        .clone()
 }
 
 pub fn project_root_prefix(project: &Project) -> Option<String> {

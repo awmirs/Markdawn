@@ -243,6 +243,193 @@ pub struct SyntaxPalette {
     pub diff_del: Rgba,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiagramTheme {
+    #[default]
+    Auto,
+    Default,
+    Neutral,
+    Dark,
+    Forest,
+    Base,
+}
+
+impl DiagramTheme {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "default" | "indigo" => Some(Self::Default),
+            "neutral" | "mono" | "grayscale" => Some(Self::Neutral),
+            "dark" => Some(Self::Dark),
+            "forest" | "green" => Some(Self::Forest),
+            "base" | "accent" => Some(Self::Base),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Default => "default",
+            Self::Neutral => "neutral",
+            Self::Dark => "dark",
+            Self::Forest => "forest",
+            Self::Base => "base",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiagramLook {
+    #[default]
+    Modern,
+    Classic,
+    Rounded,
+    Sharp,
+}
+
+impl DiagramLook {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "modern" | "handdrawn" => Some(Self::Modern),
+            "classic" => Some(Self::Classic),
+            "rounded" | "pill" => Some(Self::Rounded),
+            "sharp" | "square" => Some(Self::Sharp),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Modern => "modern",
+            Self::Classic => "classic",
+            Self::Rounded => "rounded",
+            Self::Sharp => "sharp",
+        }
+    }
+
+    pub fn corner_radius(self) -> f32 {
+        match self {
+            Self::Modern => 6.0,
+            Self::Classic => 3.0,
+            Self::Rounded => 11.0,
+            Self::Sharp => 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiagramCurve {
+    #[default]
+    Smooth,
+    Orthogonal,
+    Straight,
+}
+
+impl DiagramCurve {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "smooth" | "basis" | "catmullrom" | "curved" => Some(Self::Smooth),
+            "orthogonal" | "step" | "stepbefore" | "stepafter" | "elbow" => Some(Self::Orthogonal),
+            "straight" | "linear" => Some(Self::Straight),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Smooth => "smooth",
+            Self::Orthogonal => "orthogonal",
+            Self::Straight => "straight",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiagramPalette {
+    pub bg: Rgba,
+    pub surface: Rgba,
+    pub primary_bg: Rgba,
+    pub primary_border: Rgba,
+    pub primary_text: Rgba,
+    pub secondary_bg: Rgba,
+    pub secondary_border: Rgba,
+    pub tertiary_bg: Rgba,
+    pub tertiary_border: Rgba,
+    pub line: Rgba,
+    pub label_bg: Rgba,
+    pub cluster_bg: Rgba,
+    pub cluster_border: Rgba,
+    pub note_bg: Rgba,
+    pub note_border: Rgba,
+    pub note_text: Rgba,
+    pub actor_bg: Rgba,
+    pub actor_border: Rgba,
+    pub alt_band: Rgba,
+    pub crit: Rgba,
+    pub done: Rgba,
+    pub series: [Rgba; 8],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiagramStyle {
+    pub theme: DiagramTheme,
+    pub look: DiagramLook,
+    pub curve: DiagramCurve,
+    pub font_size_pt: Option<f32>,
+    pub node_spacing: f32,
+    pub rank_spacing: f32,
+    pub padding: f32,
+    pub max_width_pct: u8,
+    pub transparent_bg: bool,
+    pub primary_bg: Option<Rgba>,
+    pub primary_border: Option<Rgba>,
+    pub primary_text: Option<Rgba>,
+    pub secondary_bg: Option<Rgba>,
+    pub tertiary_bg: Option<Rgba>,
+    pub line_color: Option<Rgba>,
+    pub cluster_bg: Option<Rgba>,
+    pub cluster_border: Option<Rgba>,
+    pub note_bg: Option<Rgba>,
+    pub note_border: Option<Rgba>,
+}
+
+impl Default for DiagramStyle {
+    fn default() -> Self {
+        Self {
+            theme: DiagramTheme::Auto,
+            look: DiagramLook::Modern,
+            curve: DiagramCurve::Smooth,
+            font_size_pt: None,
+            node_spacing: 34.0,
+            rank_spacing: 46.0,
+            padding: 16.0,
+            max_width_pct: 100,
+            transparent_bg: false,
+            primary_bg: None,
+            primary_border: None,
+            primary_text: None,
+            secondary_bg: None,
+            tertiary_bg: None,
+            line_color: None,
+            cluster_bg: None,
+            cluster_border: None,
+            note_bg: None,
+            note_border: None,
+        }
+    }
+}
+
+pub fn mix_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let f = t.clamp(0.0, 1.0);
+    let ch = |x: u8, y: u8| -> u8 {
+        (f32::from(x) * (1.0 - f) + f32::from(y) * f)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    Rgba::rgba(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b), ch(a.a, b.a))
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FontPaths {
     pub regular: Option<String>,
@@ -295,6 +482,7 @@ pub struct DocumentStyle {
     pub png_continuous: bool,
     pub inline_images: bool,
     pub custom_css: String,
+    pub diagram: DiagramStyle,
 }
 
 impl Default for DocumentStyle {
@@ -388,6 +576,7 @@ impl DocumentStyle {
             inline_images: true,
             custom_css: String::new(),
             font_paths: FontPaths::default(),
+            diagram: DiagramStyle::default(),
         }
     }
 
@@ -492,6 +681,7 @@ impl DocumentStyle {
         if let Some(ref style_name) = fm.style {
             let mut next = Self::preset(style_name);
             next.custom_css = self.custom_css.clone();
+            next.diagram = self.diagram.clone();
             *self = next;
         }
         if let Some(ref ps) = fm.page_size
@@ -518,6 +708,18 @@ impl DocumentStyle {
         }
         if let Some(ref css) = fm.custom_css {
             self.apply_css_overrides(css);
+        }
+        if let Some(ref dt) = fm.diagram_theme {
+            self.set_kv("diagram", "theme", dt);
+        }
+        if let Some(ref dl) = fm.diagram_look {
+            self.set_kv("diagram", "look", dl);
+        }
+        if let Some(ref dc) = fm.diagram_curve {
+            self.set_kv("diagram", "curve", dc);
+        }
+        if let Some(ref dfs) = fm.diagram_font_size {
+            self.set_kv("diagram", "font_size", dfs);
         }
     }
 
@@ -705,6 +907,86 @@ impl DocumentStyle {
             ("fonts", "italic") => self.font_paths.italic = non_empty_opt(val),
             ("fonts", "bold_italic") => self.font_paths.bold_italic = non_empty_opt(val),
             ("fonts", "mono") => self.font_paths.mono = non_empty_opt(val),
+            ("diagram" | "mermaid", "theme") => {
+                if let Some(t) = DiagramTheme::parse(val) {
+                    self.diagram.theme = t;
+                }
+            }
+            ("diagram" | "mermaid", "look") => {
+                if let Some(l) = DiagramLook::parse(val) {
+                    self.diagram.look = l;
+                }
+            }
+            ("diagram" | "mermaid", "curve") => {
+                if let Some(c) = DiagramCurve::parse(val) {
+                    self.diagram.curve = c;
+                }
+            }
+            ("diagram" | "mermaid", "font_size" | "font_size_pt") => {
+                if let Some(v) = parse_length_pt(val) {
+                    self.diagram.font_size_pt = if v <= 0.0 {
+                        None
+                    } else {
+                        Some(v.clamp(7.0, 24.0))
+                    };
+                }
+            }
+            ("diagram" | "mermaid", "node_spacing") => {
+                if let Ok(v) = val.parse::<f32>() {
+                    self.diagram.node_spacing = v.clamp(12.0, 120.0);
+                }
+            }
+            ("diagram" | "mermaid", "rank_spacing") => {
+                if let Ok(v) = val.parse::<f32>() {
+                    self.diagram.rank_spacing = v.clamp(16.0, 160.0);
+                }
+            }
+            ("diagram" | "mermaid", "padding") => {
+                if let Ok(v) = val.parse::<f32>() {
+                    self.diagram.padding = v.clamp(4.0, 64.0);
+                }
+            }
+            ("diagram" | "mermaid", "max_width" | "max_width_pct") => {
+                let clean = val.trim().trim_end_matches('%');
+                if let Ok(v) = clean.parse::<u8>() {
+                    self.diagram.max_width_pct = v.clamp(25, 100);
+                }
+            }
+            ("diagram" | "mermaid", "transparent_bg") => {
+                if let Some(b) = parse_bool_str(val) {
+                    self.diagram.transparent_bg = b;
+                }
+            }
+            ("diagram" | "mermaid", "primary_bg") => {
+                self.diagram.primary_bg = Rgba::parse_hex(val);
+            }
+            ("diagram" | "mermaid", "primary_border") => {
+                self.diagram.primary_border = Rgba::parse_hex(val);
+            }
+            ("diagram" | "mermaid", "primary_text") => {
+                self.diagram.primary_text = Rgba::parse_hex(val);
+            }
+            ("diagram" | "mermaid", "secondary_bg") => {
+                self.diagram.secondary_bg = Rgba::parse_hex(val);
+            }
+            ("diagram" | "mermaid", "tertiary_bg") => {
+                self.diagram.tertiary_bg = Rgba::parse_hex(val);
+            }
+            ("diagram" | "mermaid", "line_color") => {
+                self.diagram.line_color = Rgba::parse_hex(val);
+            }
+            ("diagram" | "mermaid", "cluster_bg") => {
+                self.diagram.cluster_bg = Rgba::parse_hex(val);
+            }
+            ("diagram" | "mermaid", "cluster_border") => {
+                self.diagram.cluster_border = Rgba::parse_hex(val);
+            }
+            ("diagram" | "mermaid", "note_bg") => {
+                self.diagram.note_bg = Rgba::parse_hex(val);
+            }
+            ("diagram" | "mermaid", "note_border") => {
+                self.diagram.note_border = Rgba::parse_hex(val);
+            }
             _ => {}
         }
     }
@@ -715,8 +997,10 @@ impl DocumentStyle {
             "preset" => {
                 let saved_css = self.custom_css.clone();
                 let saved_fonts = self.font_paths.clone();
+                let saved_diagram = self.diagram.clone();
                 *self = Self::preset(val);
                 self.font_paths = saved_fonts;
+                self.diagram = saved_diagram;
                 if !saved_css.is_empty() {
                     self.apply_css_overrides(&saved_css);
                 }
@@ -739,6 +1023,31 @@ impl DocumentStyle {
             "footerRight" => self.set_kv("footer", "right", val),
             "watermark" => self.set_kv("export", "watermark", val),
             "customCss" => self.apply_css_overrides(val),
+            "diagramTheme" => self.set_kv("diagram", "theme", val),
+            "diagramLook" => self.set_kv("diagram", "look", val),
+            "diagramCurve" => self.set_kv("diagram", "curve", val),
+            "diagramFontSizePt" => self.set_kv("diagram", "font_size_pt", val),
+            "diagramSpacing" => match val.trim().to_ascii_lowercase().as_str() {
+                "compact" => {
+                    self.diagram.node_spacing = 22.0;
+                    self.diagram.rank_spacing = 32.0;
+                    self.diagram.padding = 12.0;
+                }
+                "spacious" | "relaxed" => {
+                    self.diagram.node_spacing = 48.0;
+                    self.diagram.rank_spacing = 62.0;
+                    self.diagram.padding = 22.0;
+                }
+                _ => {
+                    self.diagram.node_spacing = 34.0;
+                    self.diagram.rank_spacing = 46.0;
+                    self.diagram.padding = 16.0;
+                }
+            },
+            "diagramMaxWidthPct" => self.set_kv("diagram", "max_width_pct", val),
+            "diagramBackground" => {
+                self.diagram.transparent_bg = val.trim().eq_ignore_ascii_case("transparent");
+            }
             _ => {}
         }
     }
@@ -802,10 +1111,273 @@ impl DocumentStyle {
                     ("blockquote", "background" | "background-color") => {
                         apply_hex(&mut self.quote_bg, val)
                     }
+                    (".md-diagram" | ".mermaid", "background" | "background-color") => {
+                        if val.eq_ignore_ascii_case("transparent") {
+                            self.diagram.transparent_bg = true;
+                        } else if let Some(c) = Rgba::parse_hex(val) {
+                            self.diagram.primary_bg = Some(c);
+                        }
+                    }
+                    (".md-diagram" | ".mermaid", "border-color") => {
+                        self.diagram.primary_border = Rgba::parse_hex(val);
+                    }
+                    (".md-diagram" | ".mermaid", "color") => {
+                        self.diagram.primary_text = Rgba::parse_hex(val);
+                    }
+                    (".md-diagram" | ".mermaid", "font-size") => {
+                        if let Some(pt) = parse_length_pt(val) {
+                            self.diagram.font_size_pt = Some(pt.clamp(7.0, 24.0));
+                        }
+                    }
                     _ => {}
                 }
             }
             rest = &after_open[close + 1..];
+        }
+    }
+
+    pub fn resolved_diagram_palette(&self) -> DiagramPalette {
+        let mut p = match self.diagram.theme {
+            DiagramTheme::Auto => self.auto_diagram_palette(),
+            DiagramTheme::Default => DiagramPalette {
+                bg: Rgba::rgb(255, 255, 255),
+                surface: Rgba::rgb(248, 249, 252),
+                primary_bg: Rgba::rgb(236, 236, 255),
+                primary_border: Rgba::rgb(147, 112, 219),
+                primary_text: Rgba::rgb(31, 35, 40),
+                secondary_bg: Rgba::rgb(255, 255, 222),
+                secondary_border: Rgba::rgb(170, 170, 51),
+                tertiary_bg: Rgba::rgb(244, 244, 248),
+                tertiary_border: Rgba::rgb(160, 160, 190),
+                line: Rgba::rgb(51, 51, 51),
+                label_bg: Rgba::rgba(255, 255, 255, 235),
+                cluster_bg: Rgba::rgb(255, 255, 222),
+                cluster_border: Rgba::rgb(170, 170, 51),
+                note_bg: Rgba::rgb(255, 245, 173),
+                note_border: Rgba::rgb(170, 170, 51),
+                note_text: Rgba::rgb(51, 51, 51),
+                actor_bg: Rgba::rgb(236, 236, 255),
+                actor_border: Rgba::rgb(147, 112, 219),
+                alt_band: Rgba::rgba(147, 112, 219, 24),
+                crit: Rgba::rgb(214, 64, 69),
+                done: Rgba::rgb(148, 163, 184),
+                series: [
+                    Rgba::rgb(129, 140, 248),
+                    Rgba::rgb(52, 211, 153),
+                    Rgba::rgb(251, 191, 36),
+                    Rgba::rgb(244, 114, 182),
+                    Rgba::rgb(56, 189, 248),
+                    Rgba::rgb(167, 139, 250),
+                    Rgba::rgb(251, 146, 60),
+                    Rgba::rgb(45, 212, 191),
+                ],
+            },
+            DiagramTheme::Neutral => DiagramPalette {
+                bg: Rgba::rgb(255, 255, 255),
+                surface: Rgba::rgb(250, 250, 250),
+                primary_bg: Rgba::rgb(244, 244, 244),
+                primary_border: Rgba::rgb(102, 102, 102),
+                primary_text: Rgba::rgb(26, 26, 26),
+                secondary_bg: Rgba::rgb(232, 232, 232),
+                secondary_border: Rgba::rgb(115, 115, 115),
+                tertiary_bg: Rgba::rgb(249, 249, 249),
+                tertiary_border: Rgba::rgb(140, 140, 140),
+                line: Rgba::rgb(64, 64, 64),
+                label_bg: Rgba::rgba(255, 255, 255, 240),
+                cluster_bg: Rgba::rgb(245, 245, 245),
+                cluster_border: Rgba::rgb(153, 153, 153),
+                note_bg: Rgba::rgb(238, 238, 238),
+                note_border: Rgba::rgb(128, 128, 128),
+                note_text: Rgba::rgb(26, 26, 26),
+                actor_bg: Rgba::rgb(244, 244, 244),
+                actor_border: Rgba::rgb(82, 82, 82),
+                alt_band: Rgba::rgba(0, 0, 0, 16),
+                crit: Rgba::rgb(64, 64, 64),
+                done: Rgba::rgb(163, 163, 163),
+                series: [
+                    Rgba::rgb(64, 64, 64),
+                    Rgba::rgb(115, 115, 115),
+                    Rgba::rgb(163, 163, 163),
+                    Rgba::rgb(82, 82, 82),
+                    Rgba::rgb(140, 140, 140),
+                    Rgba::rgb(185, 185, 185),
+                    Rgba::rgb(48, 48, 48),
+                    Rgba::rgb(212, 212, 212),
+                ],
+            },
+            DiagramTheme::Dark => DiagramPalette {
+                bg: Rgba::rgb(22, 27, 34),
+                surface: Rgba::rgb(28, 33, 41),
+                primary_bg: Rgba::rgb(31, 41, 55),
+                primary_border: Rgba::rgb(129, 177, 219),
+                primary_text: Rgba::rgb(226, 232, 240),
+                secondary_bg: Rgba::rgb(42, 48, 60),
+                secondary_border: Rgba::rgb(148, 163, 184),
+                tertiary_bg: Rgba::rgb(24, 30, 38),
+                tertiary_border: Rgba::rgb(100, 116, 139),
+                line: Rgba::rgb(186, 200, 216),
+                label_bg: Rgba::rgba(22, 27, 34, 235),
+                cluster_bg: Rgba::rgb(26, 32, 42),
+                cluster_border: Rgba::rgb(71, 85, 105),
+                note_bg: Rgba::rgb(66, 58, 30),
+                note_border: Rgba::rgb(202, 168, 72),
+                note_text: Rgba::rgb(250, 240, 195),
+                actor_bg: Rgba::rgb(31, 41, 55),
+                actor_border: Rgba::rgb(96, 165, 250),
+                alt_band: Rgba::rgba(96, 165, 250, 28),
+                crit: Rgba::rgb(248, 113, 113),
+                done: Rgba::rgb(100, 116, 139),
+                series: [
+                    Rgba::rgb(96, 165, 250),
+                    Rgba::rgb(52, 211, 153),
+                    Rgba::rgb(251, 191, 36),
+                    Rgba::rgb(244, 114, 182),
+                    Rgba::rgb(167, 139, 250),
+                    Rgba::rgb(45, 212, 191),
+                    Rgba::rgb(251, 146, 60),
+                    Rgba::rgb(248, 113, 113),
+                ],
+            },
+            DiagramTheme::Forest => DiagramPalette {
+                bg: Rgba::rgb(252, 254, 250),
+                surface: Rgba::rgb(246, 251, 242),
+                primary_bg: Rgba::rgb(205, 228, 152),
+                primary_border: Rgba::rgb(19, 84, 12),
+                primary_text: Rgba::rgb(24, 52, 20),
+                secondary_bg: Rgba::rgb(236, 251, 223),
+                secondary_border: Rgba::rgb(77, 124, 15),
+                tertiary_bg: Rgba::rgb(243, 248, 236),
+                tertiary_border: Rgba::rgb(101, 163, 13),
+                line: Rgba::rgb(30, 86, 28),
+                label_bg: Rgba::rgba(255, 255, 255, 235),
+                cluster_bg: Rgba::rgb(238, 247, 229),
+                cluster_border: Rgba::rgb(112, 158, 72),
+                note_bg: Rgba::rgb(254, 249, 195),
+                note_border: Rgba::rgb(161, 98, 7),
+                note_text: Rgba::rgb(54, 42, 12),
+                actor_bg: Rgba::rgb(217, 240, 186),
+                actor_border: Rgba::rgb(22, 101, 52),
+                alt_band: Rgba::rgba(22, 101, 52, 20),
+                crit: Rgba::rgb(185, 28, 28),
+                done: Rgba::rgb(134, 168, 130),
+                series: [
+                    Rgba::rgb(22, 163, 74),
+                    Rgba::rgb(101, 163, 13),
+                    Rgba::rgb(13, 148, 136),
+                    Rgba::rgb(217, 119, 6),
+                    Rgba::rgb(5, 150, 105),
+                    Rgba::rgb(132, 204, 22),
+                    Rgba::rgb(180, 83, 9),
+                    Rgba::rgb(21, 128, 61),
+                ],
+            },
+            DiagramTheme::Base => self.auto_diagram_palette(),
+        };
+
+        if let Some(c) = self.diagram.primary_bg {
+            p.primary_bg = c;
+        }
+        if let Some(c) = self.diagram.primary_border {
+            p.primary_border = c;
+        }
+        if let Some(c) = self.diagram.primary_text {
+            p.primary_text = c;
+        }
+        if let Some(c) = self.diagram.secondary_bg {
+            p.secondary_bg = c;
+        }
+        if let Some(c) = self.diagram.tertiary_bg {
+            p.tertiary_bg = c;
+        }
+        if let Some(c) = self.diagram.line_color {
+            p.line = c;
+        }
+        if let Some(c) = self.diagram.cluster_bg {
+            p.cluster_bg = c;
+        }
+        if let Some(c) = self.diagram.cluster_border {
+            p.cluster_border = c;
+        }
+        if let Some(c) = self.diagram.note_bg {
+            p.note_bg = c;
+        }
+        if let Some(c) = self.diagram.note_border {
+            p.note_border = c;
+        }
+        p
+    }
+
+    fn auto_diagram_palette(&self) -> DiagramPalette {
+        if self.is_dark {
+            let primary_bg = mix_rgba(self.code_bg, self.accent, 0.16);
+            DiagramPalette {
+                bg: self.bg,
+                surface: self.code_bg,
+                primary_bg,
+                primary_border: self.accent,
+                primary_text: self.fg,
+                secondary_bg: mix_rgba(self.code_bg, self.fg, 0.08),
+                secondary_border: self.border,
+                tertiary_bg: self.quote_bg,
+                tertiary_border: self.quote_border,
+                line: mix_rgba(self.muted, self.fg, 0.55),
+                label_bg: Rgba::rgba(self.bg.r, self.bg.g, self.bg.b, 235),
+                cluster_bg: mix_rgba(self.bg, self.code_bg, 0.65),
+                cluster_border: self.border,
+                note_bg: Rgba::rgb(59, 51, 24),
+                note_border: Rgba::rgb(210, 168, 60),
+                note_text: Rgba::rgb(250, 240, 195),
+                actor_bg: primary_bg,
+                actor_border: self.accent,
+                alt_band: Rgba::rgba(self.accent.r, self.accent.g, self.accent.b, 26),
+                crit: Rgba::rgb(248, 113, 113),
+                done: self.muted,
+                series: [
+                    self.accent,
+                    Rgba::rgb(52, 211, 153),
+                    Rgba::rgb(251, 191, 36),
+                    Rgba::rgb(244, 114, 182),
+                    Rgba::rgb(167, 139, 250),
+                    Rgba::rgb(45, 212, 191),
+                    Rgba::rgb(251, 146, 60),
+                    Rgba::rgb(248, 113, 113),
+                ],
+            }
+        } else {
+            let primary_bg = mix_rgba(self.bg, self.accent, 0.11);
+            DiagramPalette {
+                bg: self.bg,
+                surface: self.code_bg,
+                primary_bg,
+                primary_border: self.accent,
+                primary_text: self.fg,
+                secondary_bg: self.code_bg,
+                secondary_border: self.border,
+                tertiary_bg: self.quote_bg,
+                tertiary_border: self.quote_border,
+                line: mix_rgba(self.muted, self.fg, 0.55),
+                label_bg: Rgba::rgba(self.bg.r, self.bg.g, self.bg.b, 235),
+                cluster_bg: mix_rgba(self.bg, self.code_bg, 0.72),
+                cluster_border: self.border,
+                note_bg: Rgba::rgb(255, 248, 209),
+                note_border: Rgba::rgb(212, 167, 44),
+                note_text: Rgba::rgb(58, 43, 10),
+                actor_bg: primary_bg,
+                actor_border: self.accent,
+                alt_band: Rgba::rgba(self.accent.r, self.accent.g, self.accent.b, 18),
+                crit: Rgba::rgb(207, 34, 46),
+                done: self.muted,
+                series: [
+                    self.accent,
+                    Rgba::rgb(26, 127, 55),
+                    Rgba::rgb(217, 119, 6),
+                    Rgba::rgb(130, 80, 223),
+                    Rgba::rgb(14, 116, 144),
+                    Rgba::rgb(190, 24, 93),
+                    Rgba::rgb(234, 88, 12),
+                    Rgba::rgb(79, 70, 229),
+                ],
+            }
         }
     }
 }
@@ -890,5 +1462,22 @@ mod tests {
         assert_eq!(style.fg, Rgba::rgb(17, 24, 39));
         assert_eq!(style.code_bg, Rgba::rgb(243, 244, 246));
         assert!(style.number_headings);
+
+        style.apply_mdstyle_toml(
+            r##"
+            [diagram]
+            theme = "forest"
+            look = "rounded"
+            curve = "orthogonal"
+            node_spacing = 42
+            primary_bg = "#dcfce7"
+            "##,
+        );
+        assert_eq!(style.diagram.theme, DiagramTheme::Forest);
+        assert_eq!(style.diagram.look, DiagramLook::Rounded);
+        assert_eq!(style.diagram.curve, DiagramCurve::Orthogonal);
+        assert_eq!(style.diagram.node_spacing, 42.0);
+        let pal = style.resolved_diagram_palette();
+        assert_eq!(pal.primary_bg, Rgba::rgb(220, 252, 231));
     }
 }

@@ -140,6 +140,7 @@ name = "markdawn"
 version = "0.1.1"
 dependencies = [
  "markdawn-ast",
+ "markdawn-diagram",
  "markdawn-font",
  "markdawn-html",
  "markdawn-layout",
@@ -147,12 +148,22 @@ dependencies = [
  "markdawn-pdf",
  "markdawn-raster",
  "markdawn-style",
+ "markdawn-svg",
  "openidea-plugin",
 ]
 
 [[package]]
 name = "markdawn-ast"
 version = "0.1.0"
+
+[[package]]
+name = "markdawn-diagram"
+version = "0.1.0"
+dependencies = [
+ "markdawn-font",
+ "markdawn-style",
+ "markdawn-svg",
+]
 
 [[package]]
 name = "markdawn-font"
@@ -167,6 +178,8 @@ name = "markdawn-html"
 version = "0.1.0"
 dependencies = [
  "markdawn-ast",
+ "markdawn-diagram",
+ "markdawn-font",
  "markdawn-highlight",
  "markdawn-style",
 ]
@@ -176,9 +189,11 @@ name = "markdawn-layout"
 version = "0.1.0"
 dependencies = [
  "markdawn-ast",
+ "markdawn-diagram",
  "markdawn-font",
  "markdawn-highlight",
  "markdawn-style",
+ "markdawn-svg",
 ]
 
 [[package]]
@@ -218,6 +233,14 @@ name = "markdawn-style"
 version = "0.1.0"
 dependencies = [
  "markdawn-ast",
+]
+
+[[package]]
+name = "markdawn-svg"
+version = "0.1.0"
+dependencies = [
+ "markdawn-font",
+ "markdawn-style",
 ]
 
 [[package]]

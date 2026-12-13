@@ -7,4 +7,6 @@ license = "Apache-2.0"
 [dependencies]
 markdawn-ast = { path = "../markdawn-ast" }
 markdawn-highlight = { path = "../markdawn-highlight" }
+markdawn-diagram = { path = "../markdawn-diagram" }
+markdawn-font = { path = "../markdawn-font" }
 markdawn-style = { path = "../markdawn-style" }

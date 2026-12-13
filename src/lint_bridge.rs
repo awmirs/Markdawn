@@ -14,7 +14,7 @@ pub fn span_to_range(src: &str, span: Span) -> Range {
 
 pub fn build_diagnostics(doc: &EdDoc, project_files: Option<&[String]>) -> Vec<Diagnostic> {
     let issues = lint_markdown(&doc.text, project_files);
-    issues
+    let mut diags: Vec<Diagnostic> = issues
         .into_iter()
         .map(|issue| {
             let sev = match issue.severity {
@@ -35,7 +35,45 @@ pub fn build_diagnostics(doc: &EdDoc, project_files: Option<&[String]>) -> Vec<D
             diag.source = Some("markdawn".to_string());
             diag
         })
-        .collect()
+        .collect();
+
+    let parsed = parse(&doc.text);
+    collect_diagram_diagnostics(&doc.text, &parsed.blocks, &mut diags);
+    diags
+}
+
+fn collect_diagram_diagnostics(src: &str, blocks: &[Block], out: &mut Vec<Diagnostic>) {
+    for b in blocks {
+        match &b.kind {
+            BlockKind::CodeBlock { info, code, .. }
+                if markdawn_diagram::is_diagram_fence(info.as_deref()) =>
+            {
+                if let Some(err) = markdawn_diagram::validate_mermaid(code) {
+                    let start_pos = text::position(src, b.span.start);
+                    let target_line = start_pos.line + err.line as u32;
+                    let end_pos = text::position(src, b.span.end);
+                    let range = if target_line <= end_pos.line {
+                        Range::new(Position::new(target_line, 0), Position::new(target_line, 80))
+                    } else {
+                        span_to_range(src, b.span)
+                    };
+                    let mut diag = Diagnostic::new(range, Severity::Warning, err.message);
+                    diag.code = Some("mermaid-syntax".to_string());
+                    diag.source = Some("markdawn".to_string());
+                    out.push(diag);
+                }
+            }
+            BlockKind::BlockQuote(children) | BlockKind::Callout { blocks: children, .. } => {
+                collect_diagram_diagnostics(src, children, out);
+            }
+            BlockKind::List { items, .. } => {
+                for it in items {
+                    collect_diagram_diagnostics(src, &it.blocks, out);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 pub fn build_format_edits(doc: &EdDoc, _options: FormatOptions) -> Vec<TextEdit> {
@@ -130,6 +168,61 @@ pub fn build_completions(
         ] {
             let mut item = CompletionItem::new(tag, CompletionKind::Keyword);
             item.detail = Some(desc.into());
+            item.replace = replace;
+            items.push(item);
+        }
+        return CompletionList {
+            items,
+            incomplete: true,
+        };
+    }
+
+    // 3b. Mermaid diagram fence templates starting with ```mer / ```dia
+    let trimmed_pfx = line_prefix.trim_start();
+    if trimmed_pfx.starts_with("```m") || trimmed_pfx.starts_with("```d") {
+        let tick_pos = line_prefix.find("```").unwrap_or(0);
+        let rep_start = text::position(&doc.text, line_start + tick_pos);
+        let replace = Some(Range::new(rep_start, at));
+        for (label, snippet, detail) in [
+            (
+                "```mermaid (flowchart)",
+                "```mermaid\nflowchart TD\n  A[Start] --> B{Condition}\n  B -->|Yes| C[Done]\n  B -->|No| D[Retry]\n```",
+                "Insert Mermaid Flowchart",
+            ),
+            (
+                "```mermaid (sequence)",
+                "```mermaid\nsequenceDiagram\n  participant A as Client\n  participant B as Server\n  A->>B: Request\n  B-->>A: Response\n```",
+                "Insert Mermaid Sequence Diagram",
+            ),
+            (
+                "```mermaid (class)",
+                "```mermaid\nclassDiagram\n  class Service {\n    +run()\n  }\n```",
+                "Insert Mermaid Class Diagram",
+            ),
+            (
+                "```mermaid (state)",
+                "```mermaid\nstateDiagram-v2\n  [*] --> Idle\n  Idle --> Running : start\n  Running --> [*]\n```",
+                "Insert Mermaid State Diagram",
+            ),
+            (
+                "```mermaid (erDiagram)",
+                "```mermaid\nerDiagram\n  USER ||--o{ ORDER : places\n```",
+                "Insert Mermaid ER Diagram",
+            ),
+            (
+                "```mermaid (pie)",
+                "```mermaid\npie showData\n  title Breakdown\n  \"Core\" : 70\n  \"Tests\" : 30\n```",
+                "Insert Mermaid Pie Chart",
+            ),
+            (
+                "```mermaid (gantt)",
+                "```mermaid\ngantt\n  title Schedule\n  section Phase 1\n  Design :a1, 2026-01-01, 5d\n  Build :after a1, 7d\n```",
+                "Insert Mermaid Gantt Chart",
+            ),
+        ] {
+            let mut item = CompletionItem::new(label, CompletionKind::Snippet);
+            item.insert_text = snippet.to_string();
+            item.detail = Some(detail.to_string());
             item.replace = replace;
             items.push(item);
         }

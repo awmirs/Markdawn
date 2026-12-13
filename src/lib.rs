@@ -4,11 +4,13 @@ mod lint_bridge;
 mod settings;
 
 use export::{
-    ExportFormat, WebRequest, base64_decode, build_export_ready_json, build_preview_payload,
-    export_document, parse_web_request,
+    ExportFormat, WebRequest, base64_decode, build_export_ready_json,
+    build_preview_payload_cached, export_document, parse_web_request,
 };
 use markdawn_font::TtfFace;
+use markdawn_style::DocumentStyle;
 use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 
 use openidea_plugin::diagnostics::{DiagnosticsProvider, Document as EdDoc};
 use openidea_plugin::language_features::{
@@ -30,6 +32,11 @@ struct Markdawn {
     project_files: Option<Vec<String>>,
     last_overrides: Option<BTreeMap<String, String>>,
     subscribed: bool,
+    webview_ready: bool,
+    style_epoch: u64,
+    cached_base_style: Option<(Option<String>, u64, DocumentStyle)>,
+    cached_preview: Option<(u64, String)>,
+    cached_diags: Option<(String, u64, Vec<Diagnostic>)>,
 }
 
 impl Plugin for Markdawn {
@@ -56,14 +63,20 @@ impl Plugin for Markdawn {
                 }
                 Event::FilesChanged(_) => {
                     self.refresh_project_files(ctx);
+                    self.style_epoch = self.style_epoch.wrapping_add(1);
+                    self.cached_base_style = None;
+                    self.cached_preview = None;
                 }
                 Event::Other { kind, .. } if kind == "settings-changed" => {
+                    self.style_epoch = self.style_epoch.wrapping_add(1);
+                    self.cached_base_style = None;
+                    self.cached_preview = None;
                     should_sync = true;
                 }
                 _ => {}
             }
         }
-        if should_sync {
+        if should_sync && self.webview_ready {
             let _ = self.push_live_preview("markdawn-studio", ctx);
         }
     }
@@ -76,9 +89,15 @@ impl Plugin for Markdawn {
     ) -> Result<Option<String>, Error> {
         match id {
             "open.studio" => {
-                if let Ok((path, name, text)) = self.resolve_markdown_source(ctx, None, None) {
-                    let preview_json =
-                        build_preview_payload(ctx, path.as_deref(), &name, &text, None);
+                if self.webview_ready
+                    && let Ok((path, name, text)) = self.resolve_markdown_source(ctx, None, None)
+                {
+                    let preview_json = self.build_cached_preview(
+                        ctx,
+                        path.as_deref(),
+                        &name,
+                        &text,
+                    );
                     self.pending_export_json = self.pending_export_json.take();
                     host::reveal_view("markdawn-studio")?;
                     let _ = host::post_view_message("markdawn-studio", &preview_json);
@@ -208,15 +227,27 @@ impl Markdawn {
             return Ok(());
         };
         match req {
-            WebRequest::Ready => {
+            WebRequest::Ready {
+                skip_preview,
+                overrides,
+            } => {
                 self.ensure_subscribed();
-                if self.project_files.is_none() {
-                    self.refresh_project_files(ctx);
+                self.webview_ready = true;
+                if !overrides.is_empty() {
+                    self.last_overrides = Some(overrides);
                 }
                 if let Some(pending) = self.pending_export_json.take() {
                     let _ = host::post_view_message(view, &pending);
                 }
-                let _ = self.push_live_preview(view, ctx);
+                if !skip_preview {
+                    let _ = self.push_live_preview(view, ctx);
+                }
+            }
+            WebRequest::IndexFiles => {
+                if self.project_files.is_none() {
+                    self.refresh_project_files(ctx);
+                    self.cached_diags = None;
+                }
             }
             WebRequest::RenderPreview {
                 name,
@@ -227,12 +258,11 @@ impl Markdawn {
                 if let Ok((path, doc_name, doc_text)) =
                     self.resolve_markdown_source(ctx, name, text)
                 {
-                    let preview_json = build_preview_payload(
+                    let preview_json = self.build_cached_preview(
                         ctx,
                         path.as_deref(),
                         &doc_name,
                         &doc_text,
-                        self.last_overrides.as_ref(),
                     );
                     let _ = host::post_view_message(view, &preview_json);
                 } else {
@@ -331,7 +361,7 @@ impl Markdawn {
             .unwrap_or_else(|| host::projects().unwrap_or_default());
         for project in projects {
             if let Ok(root) = project.root()
-                && let Ok(found) = project.find_files("**/*", 1000)
+                && let Ok(found) = project.find_files("**/*", 300)
             {
                 let norm_root = root.trim_end_matches(['/', '\\']).replace('\\', "/");
                 let rels = found
@@ -414,14 +444,64 @@ impl Markdawn {
         self.cache_project_doc(ctx, dc.project.as_deref(), &dc.path);
     }
 
+    fn get_base_style(&mut self, ctx: &Invocation, doc_path: Option<&str>) -> DocumentStyle {
+        let doc_dir = doc_path
+            .and_then(|p| p.rsplit_once(['/', '\\']).map(|(d, _)| d.to_string()));
+        if let Some((ref cached_dir, epoch, ref style)) = self.cached_base_style
+            && *cached_dir == doc_dir
+            && epoch == self.style_epoch
+        {
+            return style.clone();
+        }
+        let resolved = settings::resolve_base_style(ctx, doc_path);
+        self.cached_base_style = Some((doc_dir, self.style_epoch, resolved.clone()));
+        resolved
+    }
+
+    fn build_cached_preview(
+        &mut self,
+        ctx: &Invocation,
+        doc_path: Option<&str>,
+        doc_name: &str,
+        doc_text: &str,
+    ) -> String {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        doc_path.hash(&mut hasher);
+        doc_name.hash(&mut hasher);
+        doc_text.hash(&mut hasher);
+        self.style_epoch.hash(&mut hasher);
+        if let Some(ref ov) = self.last_overrides {
+            for (k, v) in ov {
+                k.hash(&mut hasher);
+                v.hash(&mut hasher);
+            }
+        }
+        let key = hasher.finish();
+        if let Some((cached_key, ref payload)) = self.cached_preview
+            && cached_key == key
+        {
+            return payload.clone();
+        }
+        let base_style = self.get_base_style(ctx, doc_path);
+        let payload = build_preview_payload_cached(
+            ctx,
+            doc_path,
+            doc_name,
+            doc_text,
+            &base_style,
+            self.last_overrides.as_ref(),
+        );
+        self.cached_preview = Some((key, payload.clone()));
+        payload
+    }
+
     fn push_live_preview(&mut self, view: &str, ctx: &Invocation) -> Result<(), Error> {
         let (path, doc_name, doc_text) = self.resolve_markdown_source(ctx, None, None)?;
-        let preview_json = build_preview_payload(
+        let preview_json = self.build_cached_preview(
             ctx,
             path.as_deref(),
             &doc_name,
             &doc_text,
-            self.last_overrides.as_ref(),
         );
         let _ = host::post_view_message(view, &preview_json);
         Ok(())
@@ -448,6 +528,12 @@ impl Views for Markdawn {
 
 impl DiagnosticsProvider for Markdawn {
     fn diagnostics(&mut self, doc: &EdDoc) -> Vec<Diagnostic> {
+        if let Some((ref cp, cv, ref diags)) = self.cached_diags
+            && *cp == doc.path
+            && cv == doc.version
+        {
+            return diags.clone();
+        }
         let name = doc
             .path
             .rsplit(['/', '\\'])
@@ -456,7 +542,9 @@ impl DiagnosticsProvider for Markdawn {
             .to_string();
         self.active_doc = Some((Some(doc.path.clone()), name, doc.text.clone()));
         self.active_doc_version = Some(doc.version);
-        lint_bridge::build_diagnostics(doc, self.project_files.as_deref())
+        let diags = lint_bridge::build_diagnostics(doc, self.project_files.as_deref());
+        self.cached_diags = Some((doc.path.clone(), doc.version, diags.clone()));
+        diags
     }
 }
 

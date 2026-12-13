@@ -1,0 +1,10 @@
+[package]
+name = "markdawn-diagram"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[dependencies]
+markdawn-font = { path = "../markdawn-font" }
+markdawn-style = { path = "../markdawn-style" }
+markdawn-svg = { path = "../markdawn-svg" }

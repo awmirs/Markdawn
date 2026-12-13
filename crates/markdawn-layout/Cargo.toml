@@ -9,3 +9,5 @@ markdawn-ast = { path = "../markdawn-ast" }
 markdawn-font = { path = "../markdawn-font" }
 markdawn-highlight = { path = "../markdawn-highlight" }
 markdawn-style = { path = "../markdawn-style" }
+markdawn-diagram = { path = "../markdawn-diagram" }
+markdawn-svg = { path = "../markdawn-svg" }

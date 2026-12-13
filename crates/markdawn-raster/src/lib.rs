@@ -9,7 +9,7 @@ pub mod zip;
 use std::io::Cursor;
 
 use markdawn_font::{FontRole, FontSet};
-use markdawn_layout::{DrawOp, ImagePayload, Page, PageDocument};
+use markdawn_layout::{DrawOp, ImagePayload, Page, PageDocument, PathCmd};
 use markdawn_style::Rgba;
 
 use crate::canvas::Canvas;
@@ -50,10 +50,18 @@ pub fn render_raster(
     }
     let scale = f32::from(dpi.clamp(72, 600)) / 72.0;
 
-    // Decode any embedded PNG/JPEG document images once
+    // Decode any embedded PNG/JPEG document images once (SVG images are already expanded into DrawOps)
     let mut decoded_imgs = Vec::with_capacity(doc.images.len());
     for img in &doc.images {
-        decoded_imgs.push(decode_embedded(&img.payload)?);
+        if matches!(img.payload, ImagePayload::Svg(_)) {
+            decoded_imgs.push(DecodedImg {
+                width: 1,
+                height: 1,
+                rgba: vec![0, 0, 0, 0],
+            });
+        } else {
+            decoded_imgs.push(decode_embedded(&img.payload)?);
+        }
     }
 
     match format {
@@ -256,6 +264,134 @@ fn paint_page_into(
                     );
                 }
             }
+            DrawOp::Path { cmds, fill, stroke } => {
+                let scaled_cmds = scale_cmds(cmds, scale, y_offset_px);
+                if let Some(f) = fill {
+                    let scaled_paint = scale_paint(&f.paint, scale, y_offset_px);
+                    canvas.fill_path(&scaled_cmds, f.rule, &scaled_paint);
+                }
+                if let Some(s) = stroke {
+                    let scaled_paint = scale_paint(&s.paint, scale, y_offset_px);
+                    let scaled_dash: Vec<f32> = s.dash_array.iter().map(|d| d * scale).collect();
+                    canvas.stroke_path(
+                        &scaled_cmds,
+                        &scaled_paint,
+                        (s.width * scale).max(0.65),
+                        s.cap,
+                        s.join,
+                        s.miter_limit,
+                        &scaled_dash,
+                        s.dash_offset * scale,
+                    );
+                }
+            }
+            DrawOp::PushClip { cmds, rule } => {
+                let scaled_cmds = scale_cmds(cmds, scale, y_offset_px);
+                canvas.push_clip(&scaled_cmds, *rule);
+            }
+            DrawOp::PopClip => {
+                canvas.pop_clip();
+            }
+            DrawOp::VectorText {
+                x,
+                baseline_y,
+                linear,
+                text,
+                role,
+                size_pt,
+                color,
+                underline,
+                line_through,
+            } => {
+                let face = fonts.face(*role);
+                let bold = matches!(role, FontRole::Bold | FontRole::BoldItalic | FontRole::MonoBold);
+                let px = x * scale;
+                let py = baseline_y * scale + y_offset_px;
+                let size_px = size_pt * scale;
+                canvas.draw_transformed_text(px, py, *linear, text, face, size_px, bold, *color);
+                if *underline || *line_through {
+                    let w = face.measure_text_pt(text, size_px);
+                    let lw = (size_px * 0.07).max(0.75);
+                    if *underline {
+                        let dy = size_px * 0.14;
+                        let x1 = px + linear[2] * dy;
+                        let y1 = py + linear[3] * dy;
+                        canvas.draw_line(
+                            x1,
+                            y1,
+                            x1 + linear[0] * w,
+                            y1 + linear[1] * w,
+                            lw,
+                            *color,
+                        );
+                    }
+                    if *line_through {
+                        let dy = -size_px * 0.30;
+                        let x1 = px + linear[2] * dy;
+                        let y1 = py + linear[3] * dy;
+                        canvas.draw_line(
+                            x1,
+                            y1,
+                            x1 + linear[0] * w,
+                            y1 + linear[1] * w,
+                            lw,
+                            *color,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn scale_cmds(cmds: &[PathCmd], scale: f32, y_off: f32) -> Vec<PathCmd> {
+    cmds.iter()
+        .map(|&c| match c {
+            PathCmd::MoveTo(x, y) => PathCmd::MoveTo(x * scale, y * scale + y_off),
+            PathCmd::LineTo(x, y) => PathCmd::LineTo(x * scale, y * scale + y_off),
+            PathCmd::QuadTo(cx, cy, x, y) => {
+                PathCmd::QuadTo(cx * scale, cy * scale + y_off, x * scale, y * scale + y_off)
+            }
+            PathCmd::CubicTo(cx1, cy1, cx2, cy2, x, y) => PathCmd::CubicTo(
+                cx1 * scale,
+                cy1 * scale + y_off,
+                cx2 * scale,
+                cy2 * scale + y_off,
+                x * scale,
+                y * scale + y_off,
+            ),
+            PathCmd::Close => PathCmd::Close,
+        })
+        .collect()
+}
+
+fn scale_paint(
+    paint: &markdawn_layout::Paint,
+    scale: f32,
+    y_off: f32,
+) -> markdawn_layout::Paint {
+    match paint {
+        markdawn_layout::Paint::Solid(c) => markdawn_layout::Paint::Solid(*c),
+        markdawn_layout::Paint::LinearGradient {
+            x1,
+            y1,
+            x2,
+            y2,
+            stops,
+        } => markdawn_layout::Paint::LinearGradient {
+            x1: x1 * scale,
+            y1: y1 * scale + y_off,
+            x2: x2 * scale,
+            y2: y2 * scale + y_off,
+            stops: stops.clone(),
+        },
+        markdawn_layout::Paint::RadialGradient { cx, cy, r, stops } => {
+            markdawn_layout::Paint::RadialGradient {
+                cx: cx * scale,
+                cy: cy * scale + y_off,
+                r: r * scale,
+                stops: stops.clone(),
+            }
         }
     }
 }
@@ -330,6 +466,7 @@ fn decode_embedded(payload: &ImagePayload) -> Result<DecodedImg, String> {
                 rgba,
             })
         }
+        ImagePayload::Svg(_) => Err("SVG image must be vector-expanded before rasterizing".into()),
     }
 }
 
@@ -339,6 +476,57 @@ mod tests {
     use markdawn_ast::parse;
     use markdawn_layout::{NoopImageProvider, layout_document};
     use markdawn_style::{DocumentStyle, TemplateVars};
+
+    #[test]
+    fn renders_antialiased_svg_paths_and_gradients_in_png() {
+        let md = r##"
+# SVG Raster Test
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60" width="120" height="60">
+  <defs>
+    <linearGradient id="g"><stop offset="0%" stop-color="#e11d48"/><stop offset="100%" stop-color="#2563eb"/></linearGradient>
+  </defs>
+  <rect x="6" y="6" width="108" height="48" rx="10" fill="url(#g)" stroke="#111827" stroke-width="2.5"/>
+  <path d="M20 40 A20 20 0 0160 40" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+</svg>
+"##;
+        let doc = parse(md);
+        let style = markdawn_style::DocumentStyle::default();
+        let fonts = FontSet::standard_sans();
+        let paged = layout_document(
+            &doc,
+            &style,
+            &fonts,
+            &markdawn_style::TemplateVars::default(),
+            &NoopImageProvider,
+        );
+        let out = render_raster(&paged, &fonts, 120, RasterFormat::Png { continuous: false })
+            .expect("SVG PNG render should succeed");
+        assert!(out.bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        assert!(out.bytes.len() > 800);
+    }
+
+    #[test]
+    fn renders_mermaid_flowchart_and_pie_into_png() {
+        let md = concat!(
+            "```mermaid\nflowchart LR\n  A[Start] --> B((Finish))\n```\n\n",
+            "```mermaid\npie\n  \"A\" : 60\n  \"B\" : 40\n```\n"
+        );
+        let doc = parse(md);
+        let style = markdawn_style::DocumentStyle::default();
+        let fonts = FontSet::standard_sans();
+        let paged = layout_document(
+            &doc,
+            &style,
+            &fonts,
+            &markdawn_style::TemplateVars::default(),
+            &NoopImageProvider,
+        );
+        let out = render_raster(&paged, &fonts, 120, RasterFormat::Png { continuous: false })
+            .expect("Mermaid PNG render should succeed");
+        assert!(out.bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        assert!(out.bytes.len() > 1200);
+    }
 
     #[test]
     fn renders_valid_png_and_jpeg_and_multipage_zip() {

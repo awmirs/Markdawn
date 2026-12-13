@@ -17,6 +17,8 @@ members = [
     "crates/markdawn-pdf",
     "crates/markdawn-raster",
     "crates/markdawn-lint",
+  "crates/markdawn-svg",
+  "crates/markdawn-diagram",
   ]
 resolver = "2"
 
@@ -33,7 +35,9 @@ markdawn-layout = { path = "crates/markdawn-layout" }
 markdawn-lint = { path = "crates/markdawn-lint" }
 markdawn-pdf = { path = "crates/markdawn-pdf" }
 markdawn-raster = { path = "crates/markdawn-raster" }
+markdawn-diagram = { path = "crates/markdawn-diagram" }
 markdawn-style = { path = "crates/markdawn-style" }
+markdawn-svg = { path = "crates/markdawn-svg" }
 openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.57" }
 
 [profile.release]

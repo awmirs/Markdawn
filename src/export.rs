@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use markdawn_ast::parse;
 use markdawn_html::{
-    base64_encode, infer_document_title, render_preview, render_standalone_html,
+    base64_encode, infer_document_title, render_preview_with_fonts,
+    render_standalone_html_with_fonts,
 };
 use markdawn_layout::layout_document;
 use markdawn_pdf::render_pdf;
@@ -10,8 +11,11 @@ use markdawn_raster::{RasterFormat, render_raster};
 use markdawn_style::TemplateVars;
 use openidea_plugin::{Error, Invocation};
 
+use markdawn_font::FontSet;
+use markdawn_style::DocumentStyle;
+
 use crate::assets::ProjectAssets;
-use crate::settings::resolve_style;
+use crate::settings::{apply_doc_and_ui_overrides, resolve_style};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
@@ -49,6 +53,7 @@ pub struct ExportArtifact {
     pub summary: String,
 }
 
+#[allow(dead_code)]
 pub fn build_preview_payload(
     ctx: &Invocation,
     doc_path: Option<&str>,
@@ -58,9 +63,39 @@ pub fn build_preview_payload(
 ) -> String {
     let parsed = parse(text);
     let style = resolve_style(ctx, doc_path, &parsed, overrides);
+    build_preview_with_style(ctx, doc_path, doc_name, text, &parsed, &style)
+}
+
+pub fn build_preview_payload_cached(
+    ctx: &Invocation,
+    doc_path: Option<&str>,
+    doc_name: &str,
+    text: &str,
+    base_style: &DocumentStyle,
+    overrides: Option<&BTreeMap<String, String>>,
+) -> String {
+    let parsed = parse(text);
+    let style = apply_doc_and_ui_overrides(base_style, &parsed, overrides);
+    build_preview_with_style(ctx, doc_path, doc_name, text, &parsed, &style)
+}
+
+fn build_preview_with_style(
+    ctx: &Invocation,
+    doc_path: Option<&str>,
+    doc_name: &str,
+    text: &str,
+    parsed: &markdawn_ast::Document,
+    style: &DocumentStyle,
+) -> String {
     let assets = ProjectAssets::new(ctx.project(), doc_path, style.inline_images);
-    let vars = build_template_vars(&parsed, doc_name);
-    let preview = render_preview(&parsed, &style, &vars, &assets);
+    // HTML preview uses browser CSS fonts; skip parsing 2.4 MB of TTF glyph tables on preview.
+    let fonts = if style.preset_name == "academic-serif" {
+        FontSet::standard_serif()
+    } else {
+        FontSet::standard_sans()
+    };
+    let vars = build_template_vars(parsed, doc_name);
+    let preview = render_preview_with_fonts(parsed, style, &vars, &assets, &fonts);
     let words = text.split_whitespace().count();
     let stats = format!("{words} words • {} blocks", parsed.blocks.len());
 
@@ -90,7 +125,8 @@ pub fn export_document(
 
     match format {
         ExportFormat::Html => {
-            let html = render_standalone_html(&parsed, &style, &vars, &assets);
+            let fonts = assets.load_font_set(&style, custom_ttf);
+            let html = render_standalone_html_with_fonts(&parsed, &style, &vars, &assets, &fonts);
             let len = html.len();
             Ok(ExportArtifact {
                 filename: format!("{stem}.html"),
@@ -235,7 +271,10 @@ pub fn escape_json(s: &str) -> String {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum WebRequest {
-    Ready,
+    Ready {
+        skip_preview: bool,
+        overrides: BTreeMap<String, String>,
+    },
     RenderPreview {
         name: Option<String>,
         text: Option<String>,
@@ -251,13 +290,20 @@ pub enum WebRequest {
         name: String,
         base64: String,
     },
+    IndexFiles,
 }
 
 pub fn parse_web_request(raw: &str) -> Option<WebRequest> {
     let top = parse_json_flat_object(raw)?;
     let kind = top.get("kind")?.as_str();
     match kind {
-        "ready" => Some(WebRequest::Ready),
+        "ready" => Some(WebRequest::Ready {
+            skip_preview: top.get("skipPreview").is_some_and(|v| v == "true"),
+            overrides: top
+                .get("overrides")
+                .and_then(|s| parse_json_flat_object(s))
+                .unwrap_or_default(),
+        }),
         "render_preview" => Some(WebRequest::RenderPreview {
             name: top.get("name").cloned(),
             text: top.get("text").cloned(),
@@ -282,6 +328,7 @@ pub fn parse_web_request(raw: &str) -> Option<WebRequest> {
             name: top.get("name").cloned().unwrap_or_else(|| "custom.ttf".into()),
             base64: top.get("base64").cloned().unwrap_or_default(),
         }),
+        "index_files" => Some(WebRequest::IndexFiles),
         _ => None,
     }
 }

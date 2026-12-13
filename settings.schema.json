@@ -117,6 +117,51 @@
       "title": "Custom CSS Overrides",
       "description": "Applied directly in HTML/Preview and parsed for @page, body, h1, code, blockquote, and link colors in PDF/PNG/JPG.",
       "default": ""
+    },
+    "diagramTheme": {
+      "type": "string",
+      "title": "Diagram / Mermaid Theme",
+      "description": "Color palette used for Mermaid diagrams (auto matches active document preset).",
+      "enum": ["auto", "default", "neutral", "dark", "forest", "base"],
+      "default": "auto"
+    },
+    "diagramLook": {
+      "type": "string",
+      "title": "Diagram Shape Look",
+      "enum": ["modern", "classic", "rounded", "sharp"],
+      "default": "modern"
+    },
+    "diagramCurve": {
+      "type": "string",
+      "title": "Diagram Connector Curve",
+      "enum": ["smooth", "orthogonal", "straight"],
+      "default": "smooth"
+    },
+    "diagramSpacing": {
+      "type": "string",
+      "title": "Diagram Node Spacing",
+      "enum": ["compact", "normal", "spacious"],
+      "default": "normal"
+    },
+    "diagramFontSizePt": {
+      "type": "number",
+      "title": "Diagram Font Size (pt, 0 = Auto)",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 24
+    },
+    "diagramMaxWidthPct": {
+      "type": "integer",
+      "title": "Diagram Max Width (%)",
+      "default": 100,
+      "minimum": 25,
+      "maximum": 100
+    },
+    "diagramBackground": {
+      "type": "string",
+      "title": "Diagram Background",
+      "enum": ["card", "transparent"],
+      "default": "card"
     }
   }
 }

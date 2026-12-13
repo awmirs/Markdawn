@@ -21,6 +21,10 @@ pub struct FrontMatter {
     pub header: Option<String>,
     pub footer: Option<String>,
     pub custom_css: Option<String>,
+    pub diagram_theme: Option<String>,
+    pub diagram_look: Option<String>,
+    pub diagram_curve: Option<String>,
+    pub diagram_font_size: Option<String>,
     pub fields: Vec<(String, String)>,
 }
 
@@ -82,6 +86,10 @@ pub fn parse_front_matter(src: &str) -> (Option<FrontMatter>, usize) {
         header: None,
         footer: None,
         custom_css: None,
+        diagram_theme: None,
+        diagram_look: None,
+        diagram_curve: None,
+        diagram_font_size: None,
         fields: fields.clone(),
     };
 
@@ -98,6 +106,12 @@ pub fn parse_front_matter(src: &str) -> (Option<FrontMatter>, usize) {
             "header" => fm.header = Some(v),
             "footer" => fm.footer = Some(v),
             "css" | "custom_css" => fm.custom_css = Some(v),
+            "diagram_theme" | "diagram-theme" | "mermaid_theme" | "mermaid-theme" => {
+                fm.diagram_theme = Some(v)
+            }
+            "diagram_look" | "diagram-look" => fm.diagram_look = Some(v),
+            "diagram_curve" | "diagram-curve" => fm.diagram_curve = Some(v),
+            "diagram_font_size" | "diagram-font-size" => fm.diagram_font_size = Some(v),
             _ => {}
         }
     }

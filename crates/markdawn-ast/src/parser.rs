@@ -1169,17 +1169,41 @@ fn try_parse_html_block(lines: &[Line<'_>], start_idx: usize) -> Option<(Block, 
     let mut i = start_idx;
     let mut raw = String::new();
     let mut end = first.end;
-    while i < lines.len() {
-        let cur = lines[i];
-        if cur.text.trim().is_empty() {
-            break;
+    if tag == "svg" {
+        let mut svg_depth = 0isize;
+        while i < lines.len() {
+            let cur = lines[i];
+            if !raw.is_empty() {
+                raw.push('\n');
+            }
+            raw.push_str(cur.text);
+            end = cur.end;
+            i += 1;
+            svg_depth += count_tag_occurrences(cur.text, "<svg");
+            svg_depth -= count_tag_occurrences(cur.text, "</svg");
+            if cur.text.contains("/>") && svg_depth <= 1 && i == start_idx + 1 {
+                let lower = cur.text.to_ascii_lowercase();
+                if !lower.contains("</svg") && lower.find("/>").is_some() {
+                    break;
+                }
+            }
+            if svg_depth <= 0 {
+                break;
+            }
         }
-        if !raw.is_empty() {
-            raw.push('\n');
+    } else {
+        while i < lines.len() {
+            let cur = lines[i];
+            if cur.text.trim().is_empty() {
+                break;
+            }
+            if !raw.is_empty() {
+                raw.push('\n');
+            }
+            raw.push_str(cur.text);
+            end = cur.end;
+            i += 1;
         }
-        raw.push_str(cur.text);
-        end = cur.end;
-        i += 1;
     }
     Some((
         Block {
@@ -1188,6 +1212,21 @@ fn try_parse_html_block(lines: &[Line<'_>], start_idx: usize) -> Option<(Block, 
         },
         i,
     ))
+}
+
+fn count_tag_occurrences(line: &str, needle: &str) -> isize {
+    let lower = line.to_ascii_lowercase();
+    let mut count = 0isize;
+    let mut pos = 0usize;
+    while let Some(found) = lower[pos..].find(needle) {
+        let end = pos + found + needle.len();
+        let next = lower.as_bytes().get(end).copied();
+        if matches!(next, None | Some(b' ' | b'\t' | b'>' | b'/')) {
+            count += 1;
+        }
+        pos = end;
+    }
+    count
 }
 
 fn is_block_starter(text: &str) -> bool {

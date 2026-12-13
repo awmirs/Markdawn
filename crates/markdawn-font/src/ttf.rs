@@ -1,3 +1,4 @@
+
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -24,7 +25,7 @@ pub struct TtfFace {
     pub cmap_format: u16,
     pub loca_offset: usize,
     pub glyf_offset: usize,
-    pub kern_pairs: BTreeMap<(u16, u16), i16>,
+    pub kern_pairs: Vec<((u16, u16), i16)>,
     pub ps_name: String,
 }
 
@@ -160,7 +161,10 @@ impl TtfFace {
     }
 
     pub fn kerning_units(&self, left: u16, right: u16) -> i16 {
-        self.kern_pairs.get(&(left, right)).copied().unwrap_or(0)
+        self.kern_pairs
+            .binary_search_by_key(&(left, right), |&(k, _)| k)
+            .ok()
+            .map_or(0, |idx| self.kern_pairs[idx].1)
     }
 
     pub fn glyph_outline(&self, glyph_id: u16) -> Vec<OutlineCmd> {
@@ -529,8 +533,8 @@ fn lookup_cmap_4(raw: &[u8], sub_off: usize, cp: u32) -> Option<u16> {
     None
 }
 
-fn parse_kern(slice: &[u8]) -> BTreeMap<(u16, u16), i16> {
-    let mut pairs = BTreeMap::new();
+fn parse_kern(slice: &[u8]) -> Vec<((u16, u16), i16)> {
+    let mut pairs = Vec::new();
     if slice.len() < 4 {
         return pairs;
     }
@@ -542,8 +546,9 @@ fn parse_kern(slice: &[u8]) -> BTreeMap<(u16, u16), i16> {
         }
         let len = usize::from(read_u16(slice, off + 2).unwrap_or(0));
         let cov = read_u16(slice, off + 4).unwrap_or(0);
-        if cov & 0xFFFF == 1 && off + 14 <= slice.len() {
+        if cov == 1 && off + 14 <= slice.len() {
             let n_pairs = usize::from(read_u16(slice, off + 6).unwrap_or(0));
+            pairs.reserve(n_pairs);
             let mut p = off + 14;
             for _ in 0..n_pairs {
                 if p + 6 > slice.len() {
@@ -554,7 +559,7 @@ fn parse_kern(slice: &[u8]) -> BTreeMap<(u16, u16), i16> {
                     read_u16(slice, p + 2),
                     read_i16(slice, p + 4),
                 ) {
-                    pairs.insert((l, r), v);
+                    pairs.push(((l, r), v));
                 }
                 p += 6;
             }
@@ -564,6 +569,7 @@ fn parse_kern(slice: &[u8]) -> BTreeMap<(u16, u16), i16> {
         }
         off += len;
     }
+    pairs.sort_unstable_by_key(|&(k, _)| k);
     pairs
 }
 

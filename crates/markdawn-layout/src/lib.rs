@@ -3,7 +3,12 @@ use std::collections::BTreeMap;
 use markdawn_ast::{Alignment, Block, BlockKind, CalloutKind, Document, Inline, plain_text};
 use markdawn_font::{FontRole, FontSet};
 use markdawn_highlight::{TokenKind, tokenize};
+use markdawn_diagram::{is_diagram_fence, render_mermaid_vector, scene_to_vector};
 use markdawn_style::{DocumentStyle, Rgba, TemplateVars, expand_template};
+pub use markdawn_svg::{
+    FillRule, GradientStop, LineCap, LineJoin, Paint, PathCmd, PathFill, PathStroke, SvgDocument,
+    VectorOp, VectorScene, is_svg_bytes, parse_svg,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -40,6 +45,7 @@ pub enum ImagePayload {
     JpegRaw(Vec<u8>),
     PngRaw(Vec<u8>),
     Rgba { width: u32, height: u32, pixels: Vec<u8> },
+    Svg(SvgDocument),
 }
 
 #[derive(Debug, Clone)]
@@ -115,6 +121,17 @@ pub fn sniff_embedded_image(bytes: Vec<u8>) -> Option<EmbeddedImage> {
             i += seg_len;
         }
     }
+    if is_svg_bytes(&bytes)
+        && let Ok(text) = std::str::from_utf8(&bytes)
+        && let Ok(svg) = parse_svg(text)
+    {
+        let (w_pt, h_pt) = svg.intrinsic_size_pt();
+        return Some(EmbeddedImage {
+            width: (w_pt / 0.75).round().max(1.0) as u32,
+            height: (h_pt / 0.75).round().max(1.0) as u32,
+            payload: ImagePayload::Svg(svg),
+        });
+    }
     None
 }
 
@@ -150,6 +167,27 @@ pub enum DrawOp {
     Image {
         rect: Rect,
         image_idx: usize,
+    },
+    Path {
+        cmds: Vec<PathCmd>,
+        fill: Option<PathFill>,
+        stroke: Option<PathStroke>,
+    },
+    PushClip {
+        cmds: Vec<PathCmd>,
+        rule: FillRule,
+    },
+    PopClip,
+    VectorText {
+        x: f32,
+        baseline_y: f32,
+        linear: [f32; 4],
+        text: String,
+        role: FontRole,
+        size_pt: f32,
+        color: Rgba,
+        underline: bool,
+        line_through: bool,
     },
 }
 
@@ -569,7 +607,11 @@ impl<'a> LayoutCtx<'a> {
                 self.cursor_y += self.style.paragraph_spacing_pt;
             }
             BlockKind::CodeBlock { info, code, .. } => {
-                self.layout_code_block(code, info.as_deref(), x, max_w);
+                if is_diagram_fence(info.as_deref()) {
+                    self.layout_mermaid_diagram(code, x, max_w);
+                } else {
+                    self.layout_code_block(code, info.as_deref(), x, max_w);
+                }
             }
             BlockKind::MathBlock(tex) => {
                 let mut runs = vec![InlineRun {
@@ -709,7 +751,13 @@ impl<'a> LayoutCtx<'a> {
             BlockKind::PageBreak => {
                 self.new_page();
             }
-            BlockKind::HtmlBlock(_) => {}
+            BlockKind::HtmlBlock(raw) => {
+                if is_svg_bytes(raw.as_bytes())
+                    && let Ok(svg) = parse_svg(raw)
+                {
+                    self.layout_svg_doc(&svg, x, max_w);
+                }
+            }
         }
     }
 
@@ -1130,6 +1178,11 @@ impl<'a> LayoutCtx<'a> {
             return;
         };
 
+        if let ImagePayload::Svg(svg) = self.images[image_idx].payload.clone() {
+            self.layout_svg_doc(&svg, x, max_w);
+            return;
+        }
+
         let img = &self.images[image_idx];
         let nat_w = (img.width as f32) * 0.75;
         let nat_h = (img.height as f32) * 0.75;
@@ -1149,6 +1202,107 @@ impl<'a> LayoutCtx<'a> {
             image_idx,
         });
         self.cursor_y += draw_h + self.style.paragraph_spacing_pt;
+    }
+
+    fn layout_mermaid_diagram(&mut self, code: &str, x: f32, max_w: f32) {
+        let (nat_w, nat_h, scene) = render_mermaid_vector(code, self.style, self.fonts);
+        let nat_w = nat_w.max(1.0);
+        let nat_h = nat_h.max(1.0);
+        let pct = f32::from(self.style.diagram.max_width_pct.clamp(25, 100)) / 100.0;
+        let eff_max_w = (max_w * pct).max(60.0);
+        let max_h = (self.bottom_y - self.top_y - 12.0).max(60.0);
+        let scale = (eff_max_w / nat_w).min(max_h / nat_h).min(1.0);
+        let draw_w = nat_w * scale;
+        let draw_h = nat_h * scale;
+        let draw_x = x + (max_w - draw_w) * 0.5;
+
+        self.ensure_space(draw_h);
+        let vec_scene = scene_to_vector(&scene, draw_x, self.cursor_y, draw_w, draw_h, self.fonts);
+        self.emit_vector_scene(&vec_scene);
+        self.cursor_y += draw_h + self.style.paragraph_spacing_pt;
+    }
+
+    fn layout_svg_doc(&mut self, svg: &SvgDocument, x: f32, max_w: f32) {
+        let (nat_w, nat_h) = svg.intrinsic_size_pt();
+        let nat_w = nat_w.max(1.0);
+        let nat_h = nat_h.max(1.0);
+        let max_h = (self.bottom_y - self.top_y - 12.0).max(60.0);
+        let scale = (max_w / nat_w).min(max_h / nat_h).min(1.0);
+        let draw_w = nat_w * scale;
+        let draw_h = nat_h * scale;
+
+        self.ensure_space(draw_h);
+        let scene = svg.compile_into_rect(
+            x,
+            self.cursor_y,
+            draw_w,
+            draw_h,
+            self.style.fg,
+            self.fonts,
+        );
+        self.emit_vector_scene(&scene);
+        self.cursor_y += draw_h + self.style.paragraph_spacing_pt;
+    }
+
+    fn emit_vector_scene(&mut self, scene: &VectorScene) {
+        for op in &scene.ops {
+            match op {
+                VectorOp::Path { cmds, fill, stroke } => {
+                    self.cur_page_ops.push(DrawOp::Path {
+                        cmds: cmds.clone(),
+                        fill: fill.clone(),
+                        stroke: stroke.clone(),
+                    });
+                }
+                VectorOp::Text {
+                    x,
+                    baseline_y,
+                    linear,
+                    text,
+                    role,
+                    size,
+                    color,
+                    underline,
+                    line_through,
+                } => {
+                    self.cur_page_ops.push(DrawOp::VectorText {
+                        x: *x,
+                        baseline_y: *baseline_y,
+                        linear: *linear,
+                        text: text.clone(),
+                        role: *role,
+                        size_pt: *size,
+                        color: *color,
+                        underline: *underline,
+                        line_through: *line_through,
+                    });
+                }
+                VectorOp::PushClip { cmds, rule } => {
+                    self.cur_page_ops.push(DrawOp::PushClip {
+                        cmds: cmds.clone(),
+                        rule: *rule,
+                    });
+                }
+                VectorOp::PopClip => {
+                    self.cur_page_ops.push(DrawOp::PopClip);
+                }
+                VectorOp::RasterImage { x, y, w, h, bytes } => {
+                    if let Some(embedded) = sniff_embedded_image(bytes.clone()) {
+                        let image_idx = self.images.len();
+                        self.images.push(embedded);
+                        self.cur_page_ops.push(DrawOp::Image {
+                            rect: Rect {
+                                x: *x,
+                                y: *y,
+                                w: *w,
+                                h: *h,
+                            },
+                            image_idx,
+                        });
+                    }
+                }
+            }
+        }
     }
 
     fn layout_footnotes(&mut self, footnotes: &[markdawn_ast::FootnoteDef]) {
@@ -1758,6 +1912,63 @@ fn prettify_math_text(tex: &str) -> String {
 mod tests {
     use super::*;
     use markdawn_ast::parse;
+
+    #[test]
+    fn renders_svg_image_and_inline_svg_block_as_vector_draw_ops() {
+        struct SvgImg;
+        impl ImageProvider for SvgImg {
+            fn load_image(&self, path: &str) -> Option<EmbeddedImage> {
+                if path == "diagram.svg" {
+                    let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect x="2" y="2" width="96" height="46" rx="6" fill="#eef"/><text x="50" y="28" text-anchor="middle">Box</text></svg>"##;
+                    sniff_embedded_image(svg.to_vec())
+                } else {
+                    None
+                }
+            }
+        }
+
+        let md = "# Diagrams\n\n![arch](diagram.svg)\n\n<svg viewBox=\"0 0 60 30\">\n\n<circle cx=\"30\" cy=\"15\" r=\"10\" fill=\"#0969da\"/>\n</svg>\n";
+        let doc = markdawn_ast::parse(md);
+        let style = DocumentStyle::default();
+        let fonts = FontSet::standard_sans();
+        let paged = layout_document(&doc, &style, &fonts, &TemplateVars::default(), &SvgImg);
+
+        assert_eq!(paged.pages.len(), 1);
+        let path_ops = paged.pages[0]
+            .ops
+            .iter()
+            .filter(|op| matches!(op, DrawOp::Path { .. }))
+            .count();
+        assert!(path_ops >= 2, "expected vector Path ops for external and inline SVG");
+        assert!(
+            paged.pages[0]
+                .ops
+                .iter()
+                .any(|op| matches!(op, DrawOp::VectorText { text, .. } if text == "Box"))
+        );
+    }
+
+    #[test]
+    fn lays_out_mermaid_flowchart_and_sequence_as_vector_draw_ops() {
+        let md = "```mermaid\nflowchart TD\n  A[Start] --> B[End]\n```\n\n```mermaid\nsequenceDiagram\n  Alice->>Bob: Ping\n```\n";
+        let doc = markdawn_ast::parse(md);
+        let style = DocumentStyle::default();
+        let fonts = FontSet::standard_sans();
+        let paged = layout_document(&doc, &style, &fonts, &TemplateVars::default(), &NoopImageProvider);
+
+        assert!(
+            paged.pages[0]
+                .ops
+                .iter()
+                .any(|op| matches!(op, DrawOp::VectorText { text, .. } if text == "Start"))
+        );
+        assert!(
+            paged.pages[0]
+                .ops
+                .iter()
+                .any(|op| matches!(op, DrawOp::VectorText { text, .. } if text == "Ping"))
+        );
+    }
 
     #[test]
     fn paginates_long_document_with_toc_and_repeating_table_headers() {

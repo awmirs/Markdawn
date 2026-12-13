@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+use std::sync::Arc;
+
 pub mod standard;
 pub mod ttf;
 
@@ -19,12 +21,12 @@ pub enum FontRole {
 #[derive(Debug, Clone)]
 pub enum FontFace {
     Standard(StandardFont),
-    TrueType(TtfFace),
+    TrueType(Arc<TtfFace>),
 }
 
 impl FontFace {
     pub fn from_ttf(bytes: Vec<u8>) -> Result<Self, &'static str> {
-        Ok(Self::TrueType(TtfFace::parse(bytes)?))
+        Ok(Self::TrueType(Arc::new(TtfFace::parse(bytes)?)))
     }
 
     pub fn ascender_ratio(&self) -> f32 {
@@ -201,7 +203,7 @@ mod tests {
         let face = TtfFace::parse(build_minimal_ttf()).unwrap();
         assert_eq!(face.glyph_index('A'), 1);
         assert_eq!(face.advance_units(1), 620);
-        let wrapped = FontFace::TrueType(face);
+        let wrapped = FontFace::TrueType(Arc::new(face));
         assert!((wrapped.measure_text_pt("AA", 10.0) - 12.4).abs() < 0.01);
     }
 }
