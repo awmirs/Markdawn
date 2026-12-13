@@ -4,10 +4,10 @@ version = "0.2.0"
 description = "Self-contained Markdown studio with live preview, bidirectional scroll sync, offline Mermaid/SVG diagrams, and styled HTML, PDF, Word (.docx), PNG, and JPG export."
 change-notes = """
 ### 0.2.0
-- **Native Word (`.docx`) Export:** Full OOXML export with Heading 1–6 outline styles, dynamic TOC fields, OMML math equations, dual-blip SVG + high-DPI PNG Mermaid diagrams, tables, callouts, highlighted code, running headers/footers, and watermarks.
-- **Offline Mermaid & SVG Diagrams:** Pure-Rust SVG vector engine (`markdawn-svg`) and Mermaid renderer (`markdawn-diagram`) supporting Flowchart, Sequence, Class, State, ER, Pie, Gantt, Mindmap, and GitGraph across Preview, HTML, PDF, DOCX, PNG, and JPG, plus live Diagram Theme/Look/Curve/Spacing/Background controls and syntax diagnostics.
-- **Bidirectional Scroll Sync (Beta):** Sync Preview ↔ Editor scrolling via the Studio toolbar toggle (`syncScroll` setting persisted across sessions).
-- **Neatified Studio UI & TOML Round-Trip:** Grouped toolbar icon buttons, 5-tab Style drawer (`Page`, `Text`, `Diagrams`, `Headers`, `Export & CSS`), input placeholders and tooltips, dark/light IDE theme isolation, and `[diagram] spacing` + string escaping in `.mdstyle.toml` export.
+- **Word (`.docx`) Export:** Export editable Word documents with headings, tables, math equations, diagrams, headers/footers, and watermarks.
+- **Offline Mermaid & SVG Diagrams:** Render Mermaid diagrams (flowchart, sequence, class, state, ER, pie, gantt, mindmap, gitGraph) and SVGs across Preview and all exports, with live diagram style controls and syntax checks.
+- **Sync Scroll (Beta):** Keep the preview and editor scrolled together from the Studio toolbar toggle (`syncScroll` setting persisted across sessions).
+- **Cleaner Studio UI:** Grouped toolbar icon buttons, a 5-tab Style panel (`Page`, `Text`, `Diagrams`, `Headers`, `Export & CSS`), input placeholders and tooltips, and dark/light theme readability fixes.
 """
 license = "Apache-2.0"
 categories = ["tools", "languages"]
