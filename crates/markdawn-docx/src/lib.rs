@@ -89,6 +89,32 @@ struct BlockEnv {
     shd_fill: Option<String>,
     left_border: Option<BorderEdge>,
     in_footnote: bool,
+    list_after_twips: Option<i32>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingListItem {
+    num_id: u32,
+    ilvl: u8,
+    task_prefix: Option<&'static str>,
+    after_twips: i32,
+    base_indent_twips: i32,
+}
+
+impl PendingListItem {
+    fn first_para_ind(&self, total_indent_twips: i32, right_twips: Option<i32>) -> Option<PInd> {
+        let level_indent = 360 * (i32::from(self.ilvl) + 1);
+        if self.base_indent_twips == 0 && total_indent_twips == level_indent && right_twips.is_none() {
+            None
+        } else {
+            Some(PInd {
+                left: Some(total_indent_twips),
+                right: right_twips,
+                hanging: Some(360),
+                ..Default::default()
+            })
+        }
+    }
 }
 
 struct MediaFile {
@@ -521,6 +547,43 @@ impl<'a> DocxCtx<'a> {
     }
 
     fn emit_block(&mut self, block: &Block, env: &BlockEnv) {
+        let mut none = None;
+        self.emit_block_item(block, env, &mut none);
+    }
+
+    fn emit_empty_list_paragraph(&mut self, li: &PendingListItem, env: &BlockEnv, scope: RelScope) {
+        let ppr = PPr {
+            p_style: Some("ListParagraph".into()),
+            num_pr: Some((li.num_id, li.ilvl)),
+            ind: li.first_para_ind(li.base_indent_twips + 360 * (i32::from(li.ilvl) + 1), None),
+            spacing: Some(PSpacing {
+                before: None,
+                after: Some(li.after_twips),
+                line: None,
+                line_rule: None,
+            }),
+            shd_fill: env.shd_fill.clone(),
+            p_bdr: env.left_border.clone().map(|lb| PBdr {
+                left: Some(lb),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let out = self.out_mut(scope);
+        out.push_str("<w:p>");
+        ppr.write_xml(out);
+        if let Some(tp) = li.task_prefix {
+            write_run_text(out, tp, None);
+        }
+        out.push_str("</w:p>");
+    }
+
+    fn emit_block_item(
+        &mut self,
+        block: &Block,
+        env: &BlockEnv,
+        pending: &mut Option<PendingListItem>,
+    ) {
         let scope = if env.in_footnote {
             RelScope::Footnotes
         } else {
@@ -540,12 +603,17 @@ impl<'a> DocxCtx<'a> {
                 let bm_id = self.next_bookmark_id;
                 self.next_bookmark_id += 1;
 
+                let list_item = pending.take();
                 let ppr = PPr {
                     p_style: Some(format!("Heading{lvl}")),
-                    ind: (env.indent_twips > 0).then(|| PInd {
-                        left: Some(env.indent_twips),
-                        ..Default::default()
-                    }),
+                    num_pr: list_item.as_ref().map(|li| (li.num_id, li.ilvl)),
+                    ind: match list_item {
+                        Some(ref li) => li.first_para_ind(env.indent_twips, None),
+                        None => (env.indent_twips > 0).then(|| PInd {
+                            left: Some(env.indent_twips),
+                            ..Default::default()
+                        }),
+                    },
                     shd_fill: env.shd_fill.clone(),
                     p_bdr: env.left_border.clone().map(|lb| PBdr {
                         left: Some(lb),
@@ -568,49 +636,87 @@ impl<'a> DocxCtx<'a> {
                     if let Some(ref bm) = bm_name {
                         let _ = write!(out, "<w:bookmarkStart w:id=\"{bm_id}\" w:name=\"{}\"/>", escape_attr(bm));
                     }
+                    if let Some(ref li) = list_item
+                        && let Some(tp) = li.task_prefix
+                    {
+                        write_run_text(out, tp, None);
+                    }
                     if !num_prefix.is_empty() {
                         write_run_text(out, &num_prefix, None);
                     }
                 }
-                self.emit_inlines(inlines, rstyle, scope, self.printable_w_pt - (env.indent_twips as f32 / 20.0));
+                self.emit_inlines(
+                    inlines,
+                    rstyle,
+                    scope,
+                    (self.printable_w_pt - (env.indent_twips as f32 / 20.0)).max(60.0),
+                );
                 if bm_name.is_some() {
                     let _ = write!(self.out_mut(scope), "<w:bookmarkEnd w:id=\"{bm_id}\"/>");
                 }
                 self.out_mut(scope).push_str("</w:p>");
             }
             BlockKind::Paragraph(inlines) => {
+                let list_item = pending.take();
+                let spacing_after = list_item
+                    .as_ref()
+                    .map(|li| li.after_twips)
+                    .or(env.list_after_twips);
                 let ppr = PPr {
+                    p_style: list_item.as_ref().map(|_| "ListParagraph".to_string()),
+                    num_pr: list_item.as_ref().map(|li| (li.num_id, li.ilvl)),
                     shd_fill: env.shd_fill.clone(),
                     p_bdr: env.left_border.clone().map(|lb| PBdr {
                         left: Some(lb),
                         ..Default::default()
                     }),
-                    ind: (env.indent_twips > 0).then(|| PInd {
-                        left: Some(env.indent_twips),
-                        ..Default::default()
+                    spacing: spacing_after.map(|after| PSpacing {
+                        before: None,
+                        after: Some(after),
+                        line: None,
+                        line_rule: None,
                     }),
+                    ind: match list_item {
+                        Some(ref li) => li.first_para_ind(env.indent_twips, None),
+                        None => (env.indent_twips > 0).then(|| PInd {
+                            left: Some(env.indent_twips),
+                            ..Default::default()
+                        }),
+                    },
                     ..Default::default()
                 };
-                self.emit_paragraph_with_ppr(inlines, ppr, env.in_footnote, scope, env.indent_twips);
+                self.emit_paragraph_with_ppr_and_prefix(
+                    inlines,
+                    ppr,
+                    env.in_footnote,
+                    scope,
+                    env.indent_twips,
+                    list_item.and_then(|li| li.task_prefix),
+                );
             }
             BlockKind::CodeBlock { info, code, .. } => {
                 if !env.in_footnote && is_diagram_fence(info.as_deref()) {
-                    self.emit_mermaid_diagram(code, env);
+                    self.emit_mermaid_diagram(code, env, pending);
                 } else {
-                    self.emit_code_block(code, info.as_deref(), env, scope);
+                    self.emit_code_block(code, info.as_deref(), env, scope, pending);
                 }
             }
             BlockKind::MathBlock(tex) => {
+                let list_item = pending.take();
                 let ppr = PPr {
+                    num_pr: list_item.as_ref().map(|li| (li.num_id, li.ilvl)),
                     shd_fill: env.shd_fill.clone(),
                     p_bdr: env.left_border.clone().map(|lb| PBdr {
                         left: Some(lb),
                         ..Default::default()
                     }),
-                    ind: (env.indent_twips > 0).then(|| PInd {
-                        left: Some(env.indent_twips),
-                        ..Default::default()
-                    }),
+                    ind: match list_item {
+                        Some(ref li) => li.first_para_ind(env.indent_twips, None),
+                        None => (env.indent_twips > 0).then(|| PInd {
+                            left: Some(env.indent_twips),
+                            ..Default::default()
+                        }),
+                    },
                     jc: Some("center"),
                     ..Default::default()
                 };
@@ -619,6 +725,11 @@ impl<'a> DocxCtx<'a> {
                 let out = self.out_mut(scope);
                 out.push_str("<w:p>");
                 ppr.write_xml(out);
+                if let Some(ref li) = list_item
+                    && let Some(tp) = li.task_prefix
+                {
+                    write_run_text(out, tp, None);
+                }
                 write_omml_math(out, tex, true, &hex, sz);
                 out.push_str("</w:p>");
             }
@@ -628,7 +739,7 @@ impl<'a> DocxCtx<'a> {
                 child_env.shd_fill = Some(rgb_hex(self.style.quote_bg));
                 child_env.left_border = Some(BorderEdge::single(24, 10, self.style.quote_border));
                 for c in children {
-                    self.emit_block(c, &child_env);
+                    self.emit_block_item(c, &child_env, pending);
                 }
             }
             BlockKind::Callout { kind, title, blocks } => {
@@ -644,9 +755,11 @@ impl<'a> DocxCtx<'a> {
                 let bdr = BorderEdge::single(24, 10, accent_col);
                 let heading = title.as_deref().unwrap_or(default_title);
 
+                let list_item = pending.take();
                 // Emit callout title paragraph
                 let title_ppr = PPr {
                     keep_next: true,
+                    num_pr: list_item.as_ref().map(|li| (li.num_id, li.ilvl)),
                     shd_fill: Some(bg_hex.clone()),
                     p_bdr: Some(PBdr {
                         left: Some(bdr.clone()),
@@ -658,11 +771,14 @@ impl<'a> DocxCtx<'a> {
                         line: None,
                         line_rule: None,
                     }),
-                    ind: Some(PInd {
-                        left: Some(env.indent_twips + 260),
-                        right: Some(120),
-                        ..Default::default()
-                    }),
+                    ind: match list_item {
+                        Some(ref li) => li.first_para_ind(env.indent_twips + 260, Some(120)),
+                        None => Some(PInd {
+                            left: Some(env.indent_twips + 260),
+                            right: Some(120),
+                            ..Default::default()
+                        }),
+                    },
                     ..Default::default()
                 };
                 let title_rpr = RPr {
@@ -674,6 +790,11 @@ impl<'a> DocxCtx<'a> {
                     let out = self.out_mut(scope);
                     out.push_str("<w:p>");
                     title_ppr.write_xml(out);
+                    if let Some(ref li) = list_item
+                        && let Some(tp) = li.task_prefix
+                    {
+                        write_run_text(out, tp, Some(&title_rpr));
+                    }
                     write_run_text(out, heading, Some(&title_rpr));
                     out.push_str("</w:p>");
                 }
@@ -683,7 +804,7 @@ impl<'a> DocxCtx<'a> {
                 child_env.shd_fill = Some(bg_hex);
                 child_env.left_border = Some(bdr);
                 for c in blocks {
-                    self.emit_block(c, &child_env);
+                    self.emit_block_item(c, &child_env, pending);
                 }
             }
             BlockKind::List {
@@ -692,6 +813,9 @@ impl<'a> DocxCtx<'a> {
                 tight,
                 items,
             } => {
+                if let Some(li) = pending.take() {
+                    self.emit_empty_list_paragraph(&li, env, scope);
+                }
                 self.emit_list(*ordered, *start, *tight, items, 0, env, scope);
             }
             BlockKind::Table {
@@ -699,10 +823,18 @@ impl<'a> DocxCtx<'a> {
                 header,
                 rows,
             } => {
+                if let Some(li) = pending.take() {
+                    self.emit_empty_list_paragraph(&li, env, scope);
+                }
                 self.emit_table(alignments, header, rows, env, scope);
             }
             BlockKind::ThematicBreak => {
+                let list_item = pending.take();
                 let ppr = PPr {
+                    num_pr: list_item.as_ref().map(|li| (li.num_id, li.ilvl)),
+                    ind: list_item
+                        .as_ref()
+                        .and_then(|li| li.first_para_ind(env.indent_twips, None)),
                     p_bdr: Some(PBdr {
                         bottom: Some(BorderEdge::single(8, 4, self.style.border)),
                         ..Default::default()
@@ -718,15 +850,23 @@ impl<'a> DocxCtx<'a> {
                 let out = self.out_mut(scope);
                 out.push_str("<w:p>");
                 ppr.write_xml(out);
+                if let Some(ref li) = list_item
+                    && let Some(tp) = li.task_prefix
+                {
+                    write_run_text(out, tp, None);
+                }
                 out.push_str("</w:p>");
             }
             BlockKind::PageBreak => {
                 if !env.in_footnote {
+                    if let Some(li) = pending.take() {
+                        self.emit_empty_list_paragraph(&li, env, scope);
+                    }
                     self.body_xml.push_str("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>");
                 }
             }
             BlockKind::HtmlBlock(raw) => {
-                self.emit_html_fallback(raw, env, scope);
+                self.emit_html_fallback(raw, env, scope, pending);
             }
         }
     }
@@ -734,19 +874,34 @@ impl<'a> DocxCtx<'a> {
     fn emit_paragraph_with_ppr(
         &mut self,
         inlines: &[Inline],
-        mut ppr: PPr,
+        ppr: PPr,
         in_footnote: bool,
         scope: RelScope,
         indent_twips: i32,
     ) {
+        self.emit_paragraph_with_ppr_and_prefix(inlines, ppr, in_footnote, scope, indent_twips, None);
+    }
+
+    fn emit_paragraph_with_ppr_and_prefix(
+        &mut self,
+        inlines: &[Inline],
+        mut ppr: PPr,
+        in_footnote: bool,
+        scope: RelScope,
+        indent_twips: i32,
+        prefix: Option<&str>,
+    ) {
         let is_standalone_img = inlines.len() == 1 && matches!(inlines[0], Inline::Image { .. });
-        if is_standalone_img && ppr.jc.is_none() {
+        if is_standalone_img && ppr.jc.is_none() && ppr.num_pr.is_none() {
             ppr.jc = Some("center");
         }
         {
             let out = self.out_mut(scope);
             out.push_str("<w:p>");
             ppr.write_xml(out);
+            if let Some(tp) = prefix {
+                write_run_text(out, tp, None);
+            }
         }
         let rstyle = self.default_run_style(in_footnote);
         let max_w_pt = (self.printable_w_pt - (indent_twips as f32 / 20.0)).max(60.0);
@@ -783,29 +938,25 @@ impl<'a> DocxCtx<'a> {
 
         for item in items {
             let task_prefix = item.checked.map(|c| if c { "\u{2611} " } else { "\u{2610} " });
+            let mut pending = Some(PendingListItem {
+                num_id,
+                ilvl,
+                task_prefix,
+                after_twips,
+                base_indent_twips: env.indent_twips,
+            });
             if item.blocks.is_empty() {
-                let ppr = PPr {
-                    p_style: Some("ListParagraph".into()),
-                    num_pr: Some((num_id, ilvl)),
-                    spacing: Some(PSpacing {
-                        before: None,
-                        after: Some(after_twips),
-                        line: None,
-                        line_rule: None,
-                    }),
-                    ..Default::default()
-                };
-                let out = self.out_mut(scope);
-                out.push_str("<w:p>");
-                ppr.write_xml(out);
-                if let Some(tp) = task_prefix {
-                    write_run_text(out, tp, None);
+                if let Some(li) = pending.take() {
+                    self.emit_empty_list_paragraph(&li, env, scope);
                 }
-                out.push_str("</w:p>");
                 continue;
             }
 
-            for (b_idx, child) in item.blocks.iter().enumerate() {
+            let mut item_env = env.clone();
+            item_env.indent_twips += 360 * (i32::from(ilvl) + 1);
+            item_env.list_after_twips = Some(after_twips);
+
+            for child in &item.blocks {
                 match &child.kind {
                     BlockKind::List {
                         ordered: sub_ord,
@@ -813,68 +964,37 @@ impl<'a> DocxCtx<'a> {
                         tight: sub_tight,
                         items: sub_items,
                     } => {
+                        if let Some(li) = pending.take() {
+                            self.emit_empty_list_paragraph(&li, env, scope);
+                        }
                         self.emit_list(*sub_ord, *sub_start, *sub_tight, sub_items, depth + 1, env, scope);
                     }
-                    BlockKind::Paragraph(inlines) => {
-                        let ppr = if b_idx == 0 {
-                            PPr {
-                                p_style: Some("ListParagraph".into()),
-                                num_pr: Some((num_id, ilvl)),
-                                spacing: Some(PSpacing {
-                                    before: None,
-                                    after: Some(after_twips),
-                                    line: None,
-                                    line_rule: None,
-                                }),
-                                shd_fill: env.shd_fill.clone(),
-                                ..Default::default()
-                            }
-                        } else {
-                            PPr {
-                                ind: Some(PInd {
-                                    left: Some(360 * (i32::from(ilvl) + 1) + env.indent_twips),
-                                    ..Default::default()
-                                }),
-                                spacing: Some(PSpacing {
-                                    before: None,
-                                    after: Some(after_twips),
-                                    line: None,
-                                    line_rule: None,
-                                }),
-                                shd_fill: env.shd_fill.clone(),
-                                ..Default::default()
-                            }
-                        };
-                        {
-                            let out = self.out_mut(scope);
-                            out.push_str("<w:p>");
-                            ppr.write_xml(out);
-                            if b_idx == 0
-                                && let Some(tp) = task_prefix
-                            {
-                                write_run_text(out, tp, None);
-                            }
-                        }
-                        let rstyle = self.default_run_style(env.in_footnote);
-                        let max_w_pt = (self.printable_w_pt - f32::from(ilvl + 1) * 18.0).max(60.0);
-                        self.emit_inlines(inlines, rstyle, scope, max_w_pt);
-                        self.out_mut(scope).push_str("</w:p>");
-                    }
                     _ => {
-                        let mut nested = env.clone();
-                        nested.indent_twips += 360 * (i32::from(ilvl) + 1);
-                        self.emit_block(child, &nested);
+                        self.emit_block_item(child, &item_env, &mut pending);
                     }
                 }
+            }
+
+            if let Some(li) = pending.take() {
+                self.emit_empty_list_paragraph(&li, env, scope);
             }
         }
     }
 
-    fn emit_code_block(&mut self, code: &str, info: Option<&str>, env: &BlockEnv, scope: RelScope) {
+    fn emit_code_block(
+        &mut self,
+        code: &str,
+        info: Option<&str>,
+        env: &BlockEnv,
+        scope: RelScope,
+        pending: &mut Option<PendingListItem>,
+    ) {
         let code_fill = rgb_hex(self.style.code_bg);
         let bdr = BorderEdge::single(4, 6, self.style.border);
+        let list_item = pending.take();
         let ppr = PPr {
             keep_lines: code.lines().count() <= 24,
+            num_pr: list_item.as_ref().map(|li| (li.num_id, li.ilvl)),
             p_bdr: Some(PBdr {
                 top: Some(bdr.clone()),
                 left: Some(bdr.clone()),
@@ -889,11 +1009,14 @@ impl<'a> DocxCtx<'a> {
                 line: Some(276),
                 line_rule: Some("auto"),
             }),
-            ind: Some(PInd {
-                left: Some(env.indent_twips + 80),
-                right: Some(80),
-                ..Default::default()
-            }),
+            ind: match list_item {
+                Some(ref li) => li.first_para_ind(env.indent_twips + 80, Some(80)),
+                None => Some(PInd {
+                    left: Some(env.indent_twips + 80),
+                    right: Some(80),
+                    ..Default::default()
+                }),
+            },
             ..Default::default()
         };
 
@@ -909,6 +1032,11 @@ impl<'a> DocxCtx<'a> {
         let out = self.out_mut(scope);
         out.push_str("<w:p>");
         ppr.write_xml(out);
+        if let Some(ref li) = list_item
+            && let Some(tp) = li.task_prefix
+        {
+            write_run_text(out, tp, None);
+        }
 
         let mut line_no = 1usize;
         if show_line_numbers {
@@ -1134,7 +1262,12 @@ impl<'a> DocxCtx<'a> {
         self.out_mut(scope).push_str("</w:p></w:tc>");
     }
 
-    fn emit_mermaid_diagram(&mut self, code: &str, env: &BlockEnv) {
+    fn emit_mermaid_diagram(
+        &mut self,
+        code: &str,
+        env: &BlockEnv,
+        pending: &mut Option<PendingListItem>,
+    ) {
         let (nat_w, nat_h, scene) = render_mermaid_vector(code, self.style, self.fonts);
         let nat_w = nat_w.max(1.0);
         let nat_h = nat_h.max(1.0);
@@ -1162,16 +1295,26 @@ impl<'a> DocxCtx<'a> {
             fallback_dpi,
         );
 
+        let list_item = pending.take();
         let ppr = PPr {
-            jc: Some("center"),
-            ind: (env.indent_twips > 0).then(|| PInd {
-                left: Some(env.indent_twips),
-                ..Default::default()
-            }),
+            num_pr: list_item.as_ref().map(|li| (li.num_id, li.ilvl)),
+            jc: list_item.is_none().then_some("center"),
+            ind: match list_item {
+                Some(ref li) => li.first_para_ind(env.indent_twips, None),
+                None => (env.indent_twips > 0).then(|| PInd {
+                    left: Some(env.indent_twips),
+                    ..Default::default()
+                }),
+            },
             ..Default::default()
         };
         self.body_xml.push_str("<w:p>");
         ppr.write_xml(&mut self.body_xml);
+        if let Some(ref li) = list_item
+            && let Some(tp) = li.task_prefix
+        {
+            write_run_text(&mut self.body_xml, tp, None);
+        }
 
         match png_bytes {
             Ok(png) => {
@@ -1458,7 +1601,13 @@ impl<'a> DocxCtx<'a> {
         );
     }
 
-    fn emit_html_fallback(&mut self, raw: &str, env: &BlockEnv, scope: RelScope) {
+    fn emit_html_fallback(
+        &mut self,
+        raw: &str,
+        env: &BlockEnv,
+        scope: RelScope,
+        pending: &mut Option<PendingListItem>,
+    ) {
         let trimmed = raw.trim();
         // Skip HTML comments
         if trimmed.starts_with("<!--") && trimmed.ends_with("-->") {
@@ -1489,12 +1638,22 @@ impl<'a> DocxCtx<'a> {
                 let svg_target = self.add_media("svg", sanitize_svg_for_docx(trimmed.as_bytes()));
                 let png_rid = self.add_body_rel(REL_IMAGE, &png_target, false);
                 let svg_rid = self.add_body_rel(REL_IMAGE, &svg_target, false);
+                let list_item = pending.take();
                 let ppr = PPr {
-                    jc: Some("center"),
+                    num_pr: list_item.as_ref().map(|li| (li.num_id, li.ilvl)),
+                    jc: list_item.is_none().then_some("center"),
+                    ind: list_item
+                        .as_ref()
+                        .and_then(|li| li.first_para_ind(env.indent_twips, None)),
                     ..Default::default()
                 };
                 self.body_xml.push_str("<w:p>");
                 ppr.write_xml(&mut self.body_xml);
+                if let Some(ref li) = list_item
+                    && let Some(tp) = li.task_prefix
+                {
+                    write_run_text(&mut self.body_xml, tp, None);
+                }
                 self.emit_drawing_dual_blip(
                     RelScope::Body,
                     &png_rid,
@@ -1508,27 +1667,38 @@ impl<'a> DocxCtx<'a> {
             }
         }
         if trimmed.eq_ignore_ascii_case("<hr>") || trimmed.eq_ignore_ascii_case("<hr/>") || trimmed.eq_ignore_ascii_case("<hr />") {
-            self.emit_block(
+            self.emit_block_item(
                 &Block {
                     span: markdawn_ast::Span::new(0, 0),
                     kind: BlockKind::ThematicBreak,
                 },
                 env,
+                pending,
             );
             return;
         }
         let plain = strip_html_tags(trimmed);
         if !plain.trim().is_empty() {
+            let list_item = pending.take();
             let ppr = PPr {
-                ind: (env.indent_twips > 0).then(|| PInd {
-                    left: Some(env.indent_twips),
-                    ..Default::default()
-                }),
+                num_pr: list_item.as_ref().map(|li| (li.num_id, li.ilvl)),
+                ind: match list_item {
+                    Some(ref li) => li.first_para_ind(env.indent_twips, None),
+                    None => (env.indent_twips > 0).then(|| PInd {
+                        left: Some(env.indent_twips),
+                        ..Default::default()
+                    }),
+                },
                 ..Default::default()
             };
             let out = self.out_mut(scope);
             out.push_str("<w:p>");
             ppr.write_xml(out);
+            if let Some(ref li) = list_item
+                && let Some(tp) = li.task_prefix
+            {
+                write_run_text(out, tp, None);
+            }
             write_run_text(out, plain.trim(), None);
             out.push_str("</w:p>");
         }
@@ -2128,5 +2298,115 @@ mod tests {
         assert!(doc_xml.contains("[Image: Missing]"));
         assert!(!doc_xml.contains("hidden html comment"));
         assert!(doc_xml.contains("<asvg:svgBlip"));
+    }
+
+    fn extract_paragraphs_containing<'a>(doc_xml: &'a str, needle: &str) -> Vec<&'a str> {
+        let mut hits = Vec::new();
+        let mut cursor = 0usize;
+        while let Some(rel) = doc_xml[cursor..].find("<w:p>") {
+            let start = cursor + rel;
+            let end = doc_xml[start..].find("</w:p>").unwrap() + start + "</w:p>".len();
+            let para = &doc_xml[start..end];
+            if para.contains(needle) {
+                hits.push(para);
+            }
+            cursor = end;
+        }
+        hits
+    }
+
+    #[test]
+    fn preserves_list_numbering_when_item_starts_with_non_paragraph_block() {
+        let md = concat!(
+            "1. ### Install\n\n",
+            "   Run the setup.\n\n",
+            "2. ### Verify\n\n",
+            "   Check the version.\n\n",
+            "3. ```rust\n",
+            "   let ok = true;\n",
+            "   ```\n\n",
+            "4. > Quoted step\n",
+            "   >\n",
+            "   > Quoted continuation\n\n",
+            "5. <!-- leading comment -->\n\n",
+            "   ### After Comment\n\n",
+            "6. | ColA | ColB |\n",
+            "   | --- | --- |\n",
+            "   | Cell1 | Cell2 |\n\n",
+            "- [ ] ### Task Heading\n"
+        );
+        let doc = parse(md);
+        let style = DocumentStyle::preset("github-light");
+        let bytes = render_docx(
+            &doc,
+            &style,
+            &FontSet::standard_sans(),
+            &TemplateVars::default(),
+            &NoopMediaResolver,
+        )
+        .unwrap();
+        let entries = crate::zip::read_zip_entries(&bytes).unwrap();
+        for (name, data) in &entries {
+            if name.ends_with(".xml") || name.ends_with(".rels") {
+                assert_valid_xml_and_ooxml_order(name, data);
+            }
+        }
+        let doc_xml = std::str::from_utf8(&entries["word/document.xml"]).unwrap();
+
+        // Steps 1 & 2 keep Heading3 style AND attach w:numPr, while continuation paragraphs stay unnumbered.
+        let install_p = extract_paragraphs_containing(doc_xml, "Install");
+        assert_eq!(install_p.len(), 1);
+        assert!(install_p[0].contains("<w:pStyle w:val=\"Heading3\"/>"));
+        assert!(install_p[0].contains("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>"));
+        assert!(!install_p[0].contains("<w:ind "), "Heading list item should inherit numbering.xml hanging indent");
+
+        let setup_p = extract_paragraphs_containing(doc_xml, "Run the setup.");
+        assert_eq!(setup_p.len(), 1);
+        assert!(!setup_p[0].contains("<w:numPr>"));
+        assert!(setup_p[0].contains("<w:ind w:left=\"360\"/>"));
+
+        let verify_p = extract_paragraphs_containing(doc_xml, "Verify");
+        assert_eq!(verify_p.len(), 1);
+        assert!(verify_p[0].contains("<w:pStyle w:val=\"Heading3\"/>"));
+        assert!(verify_p[0].contains("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>"));
+
+        let check_p = extract_paragraphs_containing(doc_xml, "Check the version.");
+        assert_eq!(check_p.len(), 1);
+        assert!(!check_p[0].contains("<w:numPr>"));
+        assert!(check_p[0].contains("<w:ind w:left=\"360\"/>"));
+
+        // Step 3 (code block first) & Step 4 (blockquote first) attach w:numPr to their first paragraph.
+        let code_p = extract_paragraphs_containing(doc_xml, "let");
+        assert_eq!(code_p.len(), 1);
+        assert!(code_p[0].contains("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>"));
+
+        let quote_first = extract_paragraphs_containing(doc_xml, "Quoted step");
+        assert_eq!(quote_first.len(), 1);
+        assert!(quote_first[0].contains("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>"));
+        let quote_cont = extract_paragraphs_containing(doc_xml, "Quoted continuation");
+        assert_eq!(quote_cont.len(), 1);
+        assert!(!quote_cont[0].contains("<w:numPr>"));
+
+        // Step 5 (HTML comment emits no paragraph) still numbers the subsequent Heading3.
+        let after_comment = extract_paragraphs_containing(doc_xml, "After Comment");
+        assert_eq!(after_comment.len(), 1);
+        assert!(after_comment[0].contains("<w:pStyle w:val=\"Heading3\"/>"));
+        assert!(after_comment[0].contains("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>"));
+
+        // Step 6 (table first) emits a numbered paragraph before the table and does NOT put w:numPr inside table cells.
+        let cell_p = extract_paragraphs_containing(doc_xml, "ColA");
+        assert_eq!(cell_p.len(), 1);
+        assert!(!cell_p[0].contains("<w:numPr>"));
+        assert_eq!(
+            doc_xml.matches("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr>").count(),
+            6
+        );
+
+        // Task list item starting with a heading preserves task glyph, Heading3 style, and bullet numbering (numId=1).
+        let task_h = extract_paragraphs_containing(doc_xml, "Task Heading");
+        assert_eq!(task_h.len(), 1);
+        assert!(task_h[0].contains("<w:pStyle w:val=\"Heading3\"/>"));
+        assert!(task_h[0].contains("<w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr>"));
+        assert!(task_h[0].contains("\u{2610}"));
     }
 }
