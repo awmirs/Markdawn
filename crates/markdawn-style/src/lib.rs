@@ -922,6 +922,7 @@ impl DocumentStyle {
                     self.diagram.curve = c;
                 }
             }
+            ("diagram" | "mermaid", "spacing") => apply_diagram_spacing(&mut self.diagram, val),
             ("diagram" | "mermaid", "font_size" | "font_size_pt") => {
                 if let Some(v) = parse_length_pt(val) {
                     self.diagram.font_size_pt = if v <= 0.0 {
@@ -1027,23 +1028,7 @@ impl DocumentStyle {
             "diagramLook" => self.set_kv("diagram", "look", val),
             "diagramCurve" => self.set_kv("diagram", "curve", val),
             "diagramFontSizePt" => self.set_kv("diagram", "font_size_pt", val),
-            "diagramSpacing" => match val.trim().to_ascii_lowercase().as_str() {
-                "compact" => {
-                    self.diagram.node_spacing = 22.0;
-                    self.diagram.rank_spacing = 32.0;
-                    self.diagram.padding = 12.0;
-                }
-                "spacious" | "relaxed" => {
-                    self.diagram.node_spacing = 48.0;
-                    self.diagram.rank_spacing = 62.0;
-                    self.diagram.padding = 22.0;
-                }
-                _ => {
-                    self.diagram.node_spacing = 34.0;
-                    self.diagram.rank_spacing = 46.0;
-                    self.diagram.padding = 16.0;
-                }
-            },
+            "diagramSpacing" => apply_diagram_spacing(&mut self.diagram, val),
             "diagramMaxWidthPct" => self.set_kv("diagram", "max_width_pct", val),
             "diagramBackground" => {
                 self.diagram.transparent_bg = val.trim().eq_ignore_ascii_case("transparent");
@@ -1388,16 +1373,56 @@ fn apply_hex(target: &mut Rgba, val: &str) {
     }
 }
 
+fn apply_diagram_spacing(diag: &mut DiagramStyle, val: &str) {
+    match val.trim().to_ascii_lowercase().as_str() {
+        "compact" => {
+            diag.node_spacing = 22.0;
+            diag.rank_spacing = 32.0;
+            diag.padding = 12.0;
+        }
+        "spacious" | "relaxed" => {
+            diag.node_spacing = 48.0;
+            diag.rank_spacing = 62.0;
+            diag.padding = 22.0;
+        }
+        _ => {
+            diag.node_spacing = 34.0;
+            diag.rank_spacing = 46.0;
+            diag.padding = 16.0;
+        }
+    }
+}
+
 fn strip_toml_quotes(s: &str) -> String {
     let t = s.trim();
-    if t.len() >= 2
-        && ((t.starts_with('"') && t.ends_with('"'))
-            || (t.starts_with('\'') && t.ends_with('\'')))
-    {
-        t[1..t.len() - 1].to_string()
-    } else {
-        t.to_string()
+    if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
+        return t[1..t.len() - 1].to_string();
     }
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        let inner = &t[1..t.len() - 1];
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                match chars.next() {
+                    Some('"') => out.push('"'),
+                    Some('\\') => out.push('\\'),
+                    Some('n') => out.push('\n'),
+                    Some('r') => out.push('\r'),
+                    Some('t') => out.push('\t'),
+                    Some(other) => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                    None => out.push('\\'),
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        return out;
+    }
+    t.to_string()
 }
 
 fn non_empty_opt(s: &str) -> Option<String> {
@@ -1465,18 +1490,22 @@ mod tests {
 
         style.apply_mdstyle_toml(
             r##"
+            [export]
+            watermark = "CONFIDENTIAL \"V2\""
+
             [diagram]
             theme = "forest"
             look = "rounded"
             curve = "orthogonal"
-            node_spacing = 42
+            spacing = "spacious"
             primary_bg = "#dcfce7"
             "##,
         );
+        assert_eq!(style.watermark.as_deref(), Some("CONFIDENTIAL \"V2\""));
         assert_eq!(style.diagram.theme, DiagramTheme::Forest);
         assert_eq!(style.diagram.look, DiagramLook::Rounded);
         assert_eq!(style.diagram.curve, DiagramCurve::Orthogonal);
-        assert_eq!(style.diagram.node_spacing, 42.0);
+        assert_eq!(style.diagram.node_spacing, 48.0);
         let pal = style.resolved_diagram_palette();
         assert_eq!(pal.primary_bg, Rgba::rgb(220, 252, 231));
     }

@@ -655,18 +655,33 @@
     return arr;
   }
 
+  function tomlStr(val) {
+    return (
+      '"' +
+      String(val || "")
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"')
+        .replace(/\r/g, "\\r")
+        .replace(/\n/g, "\\n")
+        .replace(/\t/g, "\\t") +
+      '"'
+    );
+  }
+
   function buildMdStyleToml() {
+    const rawCss = String(ctl.customCss.value || "");
+    const cssToml = rawCss.indexOf('"""') === -1 ? `"""\n${rawCss}\n"""` : tomlStr(rawCss);
     return [
-      `preset = "${ctl.preset.value}"`,
-      `custom_css = """\n${ctl.customCss.value}\n"""`,
+      `preset = ${tomlStr(ctl.preset.value)}`,
+      `custom_css = ${cssToml}`,
       "",
       "[page]",
-      `size = "${ctl.pageSize.value}"`,
-      `orientation = "${ctl.orientation.value}"`,
-      `margins = "${ctl.margins.value}"`,
+      `size = ${tomlStr(ctl.pageSize.value)}`,
+      `orientation = ${tomlStr(ctl.orientation.value)}`,
+      `margins = ${tomlStr(ctl.margins.value)}`,
       "",
       "[typography]",
-      `font_size = "${ctl.fontSizePt.value}pt"`,
+      `font_size = ${tomlStr(ctl.fontSizePt.value + "pt")}`,
       `line_height = ${ctl.lineHeight.value}`,
       `toc = ${ctl.toc.checked}`,
       `number_headings = ${ctl.numberHeadings.checked}`,
@@ -674,23 +689,24 @@
       `code_line_numbers = ${ctl.codeLineNumbers.checked}`,
       "",
       "[header]",
-      `left = "${ctl.headerLeft.value}"`,
-      `right = "${ctl.headerRight.value}"`,
+      `left = ${tomlStr(ctl.headerLeft.value)}`,
+      `right = ${tomlStr(ctl.headerRight.value)}`,
       "",
       "[footer]",
-      `left = "${ctl.footerLeft.value}"`,
-      `right = "${ctl.footerRight.value}"`,
+      `left = ${tomlStr(ctl.footerLeft.value)}`,
+      `right = ${tomlStr(ctl.footerRight.value)}`,
       "",
       "[export]",
       `dpi = ${ctl.dpi.value}`,
       `jpg_quality = ${ctl.jpgQuality.value}`,
       `png_continuous = ${ctl.pngContinuous.checked}`,
-      `watermark = "${ctl.watermark.value}"`,
+      `watermark = ${tomlStr(ctl.watermark.value)}`,
       "",
       "[diagram]",
-      `theme = "${ctl.diagramTheme.value}"`,
-      `look = "${ctl.diagramLook.value}"`,
-      `curve = "${ctl.diagramCurve.value}"`,
+      `theme = ${tomlStr(ctl.diagramTheme.value)}`,
+      `look = ${tomlStr(ctl.diagramLook.value)}`,
+      `curve = ${tomlStr(ctl.diagramCurve.value)}`,
+      `spacing = ${tomlStr(ctl.diagramSpacing.value)}`,
       `transparent_bg = ${ctl.diagramBackground.value === "transparent"}`,
       "",
     ].join("\n");
