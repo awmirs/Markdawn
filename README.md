@@ -14,11 +14,15 @@ Markdawn runs completely locally with **no external tools** (no headless browser
 * **PNG & JPG**: Anti-aliased software rasterizer (`72–600 DPI`, configurable JPEG quality) supporting single-page export, continuous vertical PNG strip, or multi-page `.zip` archives.
 * **Standalone HTML5**: Self-contained single-file HTML with embedded theme CSS, `@page` print layout, syntax-highlighted code blocks, LaTeX-style math formatting, and Base64-inlined local images.
 
+### Offline SVG & Mermaid Diagrams
+* **Pure-Rust Vector & Diagram Engine**: Renders inline `<svg>`, SVG data URIs, external `.svg` files, and 9 Mermaid diagram types (**Flowchart**, **Sequence**, **Class**, **State**, **ER**, **Pie**, **Gantt**, **Mindmap**, and **GitGraph**) consistently across Preview, HTML, PDF, DOCX, PNG, and JPG.
+* **Live Diagram Styling & `%%{init}%%`**: Customize diagram `Theme`, `Look`, `Curve`, `Spacing`, and `Background` in the Studio panel, `.mdstyle.toml`, front-matter, or per-diagram Mermaid `%%{init}%%` directives, with live Mermaid syntax diagnostics.
+
 ### Live Styled Preview & Custom Styling
 * **Built-in Presets**: `github-light`, `github-dark`, `academic-serif`, `technical-spec`, `editorial`, and `minimal`.
-* **Studio Tool Window & Split Custom Editor**: Switch presets, paper sizes (`A4`, `Letter`, `Legal`, `A5`, `B5`), orientation, margins, typography, line height, headers/footers, watermarks, and custom CSS—with automatic live preview as you type.
+* **Studio Tool Window & Split Custom Editor**: Organized toolbar with bidirectional **Sync Scroll (beta)** and a 5-tab Style drawer (`Page`, `Text`, `Diagrams`, `Headers`, `Export & CSS`) for paper sizes (`A4`, `Letter`, `Legal`, `A5`, `B5`), orientation, margins, typography, diagram options, headers/footers, watermarks, raster DPI/quality, and custom CSS.
 * **Layered Configuration**: Global/project OpenIDEA Settings (`Settings › Markdawn`) → project-local `.mdstyle.toml` / `.mdstyle.css` → document YAML/TOML front-matter → live Studio overrides.
-* **Custom Fonts**: Load any `.ttf` font directly in the Studio panel or configure `[fonts]` inside `.mdstyle.toml`.
+* **Custom Fonts**: Load any `.ttf` font directly in the Studio Typography tab or configure `[fonts]` inside `.mdstyle.toml`.
 
 ### Authoring & Linting
 * **Live Diagnostics**: Flags broken `#heading-slug` anchors (with closest-match suggestions), broken relative file/image links, missing image `alt` text, duplicate heading slugs, undefined/unused footnotes, and unaligned GFM tables.
@@ -60,12 +64,19 @@ dpi = 150
 jpg_quality = 90
 watermark = ""
 
+[diagram]
+theme = "auto"
+look = "modern"
+curve = "smooth"
+spacing = "normal"
+transparent_bg = false
+
 [fonts]
 regular = "fonts/CustomSans.ttf"
 mono = "fonts/CustomMono.ttf"
 ```
 
-Document front-matter keys (`title`, `author`, `date`, `style`, `page_size`, `margin`, `toc`, `number_headings`, `header`, `footer`, `css`) override `.mdstyle.toml` per file.
+Document front-matter keys (`title`, `author`, `date`, `style`, `page_size`, `margin`, `toc`, `number_headings`, `header`, `footer`, `css`, `diagram_theme`, `diagram_look`, `diagram_curve`, `diagram_font_size`) override `.mdstyle.toml` per file.
 
 ---
 
