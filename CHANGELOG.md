@@ -2,6 +2,10 @@
 
 All notable changes to **Markdawn** are documented in this file.
 
+## [0.2.1] - 2026-12-13
+
+- **DOCX List Headings Fix:** Preserve numbered/bulleted list markers (`w:numPr`) when a list item starts with a heading or other non-paragraph block while keeping heading styles.
+
 ## [0.2.0] - 2026-12-13
 
 - **Word (`.docx`) Export:** Export editable Word documents with headings, tables, math equations, diagrams, headers/footers, and watermarks.

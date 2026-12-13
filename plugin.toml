@@ -1,8 +1,11 @@
 id = "awmirs.markdawn"
 name = "Markdawn"
-version = "0.2.0"
+version = "0.2.1"
 description = "Self-contained Markdown studio with live preview, bidirectional scroll sync, offline Mermaid/SVG diagrams, and styled HTML, PDF, Word (.docx), PNG, and JPG export."
 change-notes = """
+### 0.2.1
+- **DOCX List Headings Fix:** Preserve numbered and bulleted list markers when an item begins with a heading or other non-paragraph block while keeping heading styles.
+
 ### 0.2.0
 - **Word (`.docx`) Export:** Export editable Word documents with headings, tables, math equations, diagrams, headers/footers, and watermarks.
 - **Offline Mermaid & SVG Diagrams:** Render Mermaid diagrams (flowchart, sequence, class, state, ER, pie, gantt, mindmap, gitGraph) and SVGs across Preview and all exports, with live diagram style controls and syntax checks.

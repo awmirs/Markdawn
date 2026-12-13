@@ -1,6 +1,6 @@
 [package]
 name = "markdawn"
-version = "0.2.0"
+version = "0.2.1"
 description = "Markdown preview, offline Mermaid/SVG rendering, and custom-styled PDF, DOCX, PNG, JPG, and HTML exporter for OpenIDEA."
 license = "Apache-2.0"
 edition = "2024"
