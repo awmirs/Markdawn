@@ -9,8 +9,32 @@
   const btnExport = document.getElementById("btn-export");
   let hasBoundDocument = false;
   const btnLoadTtf = document.getElementById("btn-load-ttf");
+  const ttfLabelEl = document.getElementById("ttf-label");
   const btnSaveStyle = document.getElementById("btn-save-mdstyle");
   const ctlSyncScroll = document.getElementById("ctl-sync-scroll");
+  const syncToggleLabel = document.getElementById("sync-scroll-label");
+  const styleTabs = Array.prototype.slice.call(document.querySelectorAll(".style-tab[data-tab]"));
+  const stylePanes = Array.prototype.slice.call(document.querySelectorAll(".style-tab-pane[data-tab-pane]"));
+
+  function updateSyncScrollUi(enabled) {
+    if (ctlSyncScroll) ctlSyncScroll.checked = !!enabled;
+    if (syncToggleLabel) {
+      syncToggleLabel.classList.toggle("is-active", !!enabled);
+      syncToggleLabel.setAttribute("aria-pressed", enabled ? "true" : "false");
+    }
+  }
+
+  function setActiveStyleTab(tabName) {
+    styleTabs.forEach(function (tab) {
+      const active = tab.getAttribute("data-tab") === tabName;
+      tab.classList.toggle("is-active", active);
+      tab.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    stylePanes.forEach(function (pane) {
+      const active = pane.getAttribute("data-tab-pane") === tabName;
+      pane.classList.toggle("hidden", !active);
+    });
+  }
 
   const ctl = {
     preset: document.getElementById("ctl-preset"),
@@ -583,9 +607,12 @@
     { passive: true }
   );
 
+  updateSyncScrollUi(syncScrollEnabled);
+
   if (ctlSyncScroll) {
     ctlSyncScroll.addEventListener("change", function () {
       syncScrollEnabled = ctlSyncScroll.checked;
+      updateSyncScrollUi(syncScrollEnabled);
       postToPlugin({ kind: "set_sync_scroll", enabled: syncScrollEnabled });
       if (!syncScrollEnabled) {
         stopFollowAnimation();
@@ -670,7 +697,28 @@
   }
 
   btnStyle.addEventListener("click", function () {
-    stylePanel.classList.toggle("hidden");
+    const isHidden = stylePanel.classList.toggle("hidden");
+    const expanded = !isHidden;
+    btnStyle.classList.toggle("is-active", expanded);
+    btnStyle.setAttribute("aria-expanded", expanded ? "true" : "false");
+  });
+
+  styleTabs.forEach(function (tab, idx) {
+    tab.addEventListener("click", function () {
+      const target = tab.getAttribute("data-tab");
+      if (target) setActiveStyleTab(target);
+    });
+    tab.addEventListener("keydown", function (ev) {
+      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight") return;
+      ev.preventDefault();
+      const nextIdx = (idx + (ev.key === "ArrowRight" ? 1 : -1) + styleTabs.length) % styleTabs.length;
+      const nextTab = styleTabs[nextIdx];
+      if (nextTab) {
+        const target = nextTab.getAttribute("data-tab");
+        if (target) setActiveStyleTab(target);
+        nextTab.focus();
+      }
+    });
   });
 
   Object.values(ctl).forEach(function (el) {
@@ -678,9 +726,19 @@
     el.addEventListener("change", requestPreview);
   });
 
-  btnSync.addEventListener("click", requestPreview);
+  btnSync.addEventListener("click", function () {
+    btnSync.classList.remove("is-spinning");
+    void btnSync.offsetWidth;
+    btnSync.classList.add("is-spinning");
+    setTimeout(function () {
+      btnSync.classList.remove("is-spinning");
+    }, 450);
+    requestPreview();
+  });
 
   btnExport.addEventListener("click", function () {
+    statsEl.classList.remove("is-error");
+    statsEl.classList.add("is-busy");
     statsEl.textContent = "Exporting…";
     const payload = {
       kind: "export",
@@ -716,11 +774,15 @@
     for (let i = 0; i < bytes.length; i += chunk) {
       bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
     }
+    const fontName = f.name || "custom.ttf";
     postToPlugin({
       kind: "load_font",
-      name: f.name || "custom.ttf",
+      name: fontName,
       base64: btoa(bin),
     });
+    if (ttfLabelEl) ttfLabelEl.textContent = fontName;
+    btnLoadTtf.classList.add("has-font");
+    btnLoadTtf.title = "Custom font loaded: " + fontName + " (click to replace)";
   });
 
   async function init() {
@@ -735,7 +797,10 @@
           return;
         }
         if (msg.kind === "preview") {
-          if (msg.docName) docNameEl.textContent = msg.docName;
+          if (msg.docName) {
+            docNameEl.textContent = msg.docName;
+            docNameEl.title = msg.docName;
+          }
           if (typeof msg.lineCount === "number" && msg.lineCount > 0) {
             totalDocLines = msg.lineCount;
           }
@@ -745,16 +810,18 @@
             styleTag.textContent = nextCss;
           }
           renderPreviewWithSvgCache(msg.html || "");
+          statsEl.classList.remove("is-busy", "is-error");
           if (msg.stats) statsEl.textContent = msg.stats;
         } else if (msg.kind === "sync_scroll_state") {
           syncScrollEnabled = !!msg.enabled;
-          if (ctlSyncScroll) ctlSyncScroll.checked = syncScrollEnabled;
+          updateSyncScrollUi(syncScrollEnabled);
           if (!syncScrollEnabled) stopFollowAnimation();
         } else if (msg.kind === "editor_scroll") {
           if (typeof msg.line === "number") {
             followEditorLine(msg.line, false);
           }
         } else if (msg.kind === "export_ready") {
+          statsEl.classList.remove("is-busy", "is-error");
           statsEl.textContent = "Exported";
           const data = msg.encoding === "utf8" ? msg.data : base64ToBytes(msg.data);
           await window.openidea.saveFile({
@@ -762,6 +829,8 @@
             data: data,
           });
         } else if (msg.kind === "error") {
+          statsEl.classList.remove("is-busy");
+          statsEl.classList.add("is-error");
           statsEl.textContent = "Error";
         }
       });
@@ -784,6 +853,7 @@
           hasBoundDocument = true;
           currentDoc = { name: doc.name || "document.md", text: doc.text };
           docNameEl.textContent = currentDoc.name;
+          docNameEl.title = currentDoc.name;
           requestPreview();
         }
       } catch (_) {}

@@ -8,129 +8,352 @@
   </head>
   <body>
     <header class="toolbar">
-      <div class="toolbar-row">
-        <span id="doc-name" class="doc-name">No Markdown document active</span>
-        <span id="doc-stats" class="badge">Ready</span>
+      <div class="toolbar-row toolbar-doc">
+        <div class="doc-identity">
+          <svg class="icon doc-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4 2.2h5.2L12.5 5.5v8.3a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.2a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+            <path d="M9 2.2v3.3h3.5M5.5 8.5h5M5.5 11h3.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+          </svg>
+          <span id="doc-name" class="doc-name" title="No Markdown document active">No Markdown document active</span>
+          <span id="doc-stats" class="badge" title="Document word/block count and current export status">Ready</span>
+        </div>
+        <div class="sync-group" role="group" aria-label="Editor and preview synchronization">
+          <label
+            id="sync-scroll-label"
+            class="icon-toggle is-active"
+            title="Sync Scroll (beta): preview scroll moves editor; editor cursor moves preview"
+            aria-label="Sync Scroll (beta)"
+            aria-pressed="true"
+          >
+            <input id="ctl-sync-scroll" class="sr-only" type="checkbox" checked />
+            <svg class="icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M5 2.8v10.4M5 2.8L3.2 4.6M5 2.8l1.8 1.8M5 13.2l-1.8-1.8M5 13.2l1.8-1.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M9.8 4.5h3.2M9.8 8h3.2M9.8 11.5h3.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            </svg>
+          </label>
+          <button
+            id="btn-sync"
+            class="icon-btn"
+            type="button"
+            title="Sync with active Markdown editor"
+            aria-label="Sync with active Markdown editor"
+          >
+            <svg class="icon icon-spin" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M13.2 7.5A5.2 5.2 0 0 1 4.1 11M2.8 8.5A5.2 5.2 0 0 1 11.9 5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+              <path d="M12.2 2.7v2.6H9.6M3.8 13.3v-2.6h2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
       </div>
+
       <div class="toolbar-controls">
-        <select id="ctl-preset" title="Style Preset">
-          <option value="github-light">GitHub Light</option>
-          <option value="github-dark">GitHub Dark</option>
-          <option value="academic-serif">Academic Serif</option>
-          <option value="technical-spec">Technical Spec</option>
-          <option value="editorial">Editorial</option>
-          <option value="minimal">Minimal</option>
-        </select>
-        <select id="ctl-format" title="Export Format">
-          <option value="pdf">PDF (.pdf)</option>
-          <option value="docx">Word (.docx)</option>
-          <option value="png">PNG (.png / .zip)</option>
-          <option value="jpg">JPG (.jpg / .zip)</option>
-          <option value="html">HTML (.html)</option>
-        </select>
-        <label class="sync-toggle" title="Sync scrolling (beta): scrolling the preview scrolls the editor; clicking or moving the cursor in the editor scrolls the preview">
-          <input id="ctl-sync-scroll" type="checkbox" checked />
-          <span>Sync Scroll (beta)</span>
-        </label>
-        <button id="btn-sync" class="btn-secondary" type="button" title="Sync with active Markdown editor">↻ Sync</button>
-        <button id="btn-style" class="btn-secondary" type="button">Style</button>
-        <button id="btn-export" class="btn-primary" type="button">Export &amp; Save…</button>
+        <div class="control-group style-group" role="group" aria-label="Theme and style customization">
+          <div class="select-wrap" title="Style Preset: built-in visual theme applied to preview and exports">
+            <svg class="icon select-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 2a6 6 0 1 0 0 12c.9 0 1.4-.6 1.4-1.3 0-.4-.2-.8-.2-1.1 0-.6.5-1.1 1.1-1.1h1.2A2.5 2.5 0 0 0 14 8a6 6 0 0 0-6-6Z" stroke="currentColor" stroke-width="1.35" />
+              <circle cx="5.2" cy="7.5" r=".8" fill="currentColor" />
+              <circle cx="7.4" cy="5.2" r=".8" fill="currentColor" />
+              <circle cx="10.4" cy="5.8" r=".8" fill="currentColor" />
+            </svg>
+            <select id="ctl-preset" title="Style Preset: built-in visual theme applied to preview and exports" aria-label="Style Preset">
+              <option value="github-light">GitHub Light</option>
+              <option value="github-dark">GitHub Dark</option>
+              <option value="academic-serif">Academic Serif</option>
+              <option value="technical-spec">Technical Spec</option>
+              <option value="editorial">Editorial</option>
+              <option value="minimal">Minimal</option>
+            </select>
+          </div>
+          <button
+            id="btn-style"
+            class="icon-btn"
+            type="button"
+            title="Style &amp; Export Options"
+            aria-label="Toggle Style &amp; Export Options"
+            aria-expanded="false"
+            aria-controls="style-panel"
+          >
+            <svg class="icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+              <circle class="slider-knob" cx="5.5" cy="4.5" r="1.4" stroke="currentColor" stroke-width="1.35" />
+              <circle class="slider-knob" cx="10.5" cy="8" r="1.4" stroke="currentColor" stroke-width="1.35" />
+              <circle class="slider-knob" cx="6.5" cy="11.5" r="1.4" stroke="currentColor" stroke-width="1.35" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="control-group export-group" role="group" aria-label="Export format and action">
+          <div class="select-wrap" title="Export Format: choose output file type (PDF, Word, PNG, JPG, or HTML)">
+            <svg class="icon select-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3.5 2.5h6l3 3v8a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+              <path d="M9.5 2.5v3h3" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+            </svg>
+            <select id="ctl-format" title="Export Format: choose output file type (PDF, Word, PNG, JPG, or HTML)" aria-label="Export Format">
+              <option value="pdf">PDF (.pdf)</option>
+              <option value="docx">Word (.docx)</option>
+              <option value="png">PNG (.png / .zip)</option>
+              <option value="jpg">JPG (.jpg / .zip)</option>
+              <option value="html">HTML (.html)</option>
+            </select>
+          </div>
+          <button
+            id="btn-export"
+            class="btn-primary btn-with-icon"
+            type="button"
+            title="Export &amp; Save document in selected format"
+          >
+            <svg class="icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 2.5v7.2M8 9.7L5.3 7M8 9.7L10.7 7" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M2.8 10.5v2a1.3 1.3 0 0 0 1.3 1.3h7.8a1.3 1.3 0 0 0 1.3-1.3v-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            </svg>
+            <span>Export</span>
+          </button>
+        </div>
       </div>
     </header>
 
-    <section id="style-panel" class="style-panel hidden">
-      <div class="grid">
-        <label>Page Size
-          <select id="ctl-page-size">
-            <option value="A4">A4</option>
-            <option value="Letter">Letter</option>
-            <option value="Legal">Legal</option>
-            <option value="A5">A5</option>
-            <option value="B5">B5</option>
-          </select>
-        </label>
-        <label>Orientation
-          <select id="ctl-orientation">
-            <option value="portrait">Portrait</option>
-            <option value="landscape">Landscape</option>
-          </select>
-        </label>
-        <label>Margins
-          <input id="ctl-margins" type="text" value="20mm" />
-        </label>
-        <label>Font (pt)
-          <input id="ctl-font-size" type="number" min="6" max="36" step="0.5" value="11" />
-        </label>
-        <label>Line Height
-          <input id="ctl-line-height" type="number" min="1.0" max="3.0" step="0.05" value="1.6" />
-        </label>
-        <label>DPI (PNG/JPG)
-          <input id="ctl-dpi" type="number" min="72" max="600" step="12" value="150" />
-        </label>
-        <label>JPG Quality
-          <input id="ctl-jpg-quality" type="number" min="10" max="100" value="90" />
-        </label>
-        <label>Watermark
-          <input id="ctl-watermark" type="text" placeholder="Optional (e.g. DRAFT)" />
-        </label>
-        <label>Diagram Theme
-          <select id="ctl-diagram-theme">
-            <option value="auto">Auto (Match Preset)</option>
-            <option value="default">Mermaid Default</option>
-            <option value="neutral">Neutral (Print)</option>
-            <option value="dark">Dark</option>
-            <option value="forest">Forest</option>
-            <option value="base">Base Accent</option>
-          </select>
-        </label>
-        <label>Diagram Look
-          <select id="ctl-diagram-look">
-            <option value="modern">Modern</option>
-            <option value="classic">Classic</option>
-            <option value="rounded">Rounded</option>
-            <option value="sharp">Sharp</option>
-          </select>
-        </label>
-        <label>Diagram Curve
-          <select id="ctl-diagram-curve">
-            <option value="smooth">Smooth</option>
-            <option value="orthogonal">Orthogonal</option>
-            <option value="straight">Straight</option>
-          </select>
-        </label>
-        <label>Diagram Spacing
-          <select id="ctl-diagram-spacing">
-            <option value="normal">Normal</option>
-            <option value="compact">Compact</option>
-            <option value="spacious">Spacious</option>
-          </select>
-        </label>
-        <label>Diagram BG
-          <select id="ctl-diagram-bg">
-            <option value="card">Theme Card</option>
-            <option value="transparent">Transparent</option>
-          </select>
+    <section id="style-panel" class="style-panel hidden" aria-label="Style and Export Options">
+      <div class="style-header">
+        <div class="style-tabs" role="tablist" aria-label="Style categories">
+          <button
+            class="style-tab is-active"
+            type="button"
+            role="tab"
+            data-tab="page"
+            aria-selected="true"
+            title="Page size, orientation, margins, and document structure options"
+          >
+            <svg class="icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="3" y="2" width="10" height="12" rx="1.2" stroke="currentColor" stroke-width="1.35" />
+              <path d="M5.5 5h5M5.5 7.8h5M5.5 10.6h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+            </svg>
+            <span>Page</span>
+          </button>
+          <button
+            class="style-tab"
+            type="button"
+            role="tab"
+            data-tab="typography"
+            aria-selected="false"
+            title="Typography, Custom Font &amp; Code Blocks"
+          >
+            <svg class="icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3.2 4V2.8h9.6V4M8 2.8v10.4M5.6 13.2h4.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>Text</span>
+          </button>
+          <button
+            class="style-tab"
+            type="button"
+            role="tab"
+            data-tab="diagrams"
+            aria-selected="false"
+            title="Diagram &amp; Mermaid Rendering"
+          >
+            <svg class="icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="2" y="2.5" width="4.5" height="3.5" rx=".8" stroke="currentColor" stroke-width="1.3" />
+              <rect x="9.5" y="2.5" width="4.5" height="3.5" rx=".8" stroke="currentColor" stroke-width="1.3" />
+              <rect x="5.75" y="10" width="4.5" height="3.5" rx=".8" stroke="currentColor" stroke-width="1.3" />
+              <path d="M4.2 6v1.8a1 1 0 0 0 1 1h5.6a1 1 0 0 0 1-1V6M8 8.8V10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+            </svg>
+            <span>Diagrams</span>
+          </button>
+          <button
+            class="style-tab"
+            type="button"
+            role="tab"
+            data-tab="headers"
+            aria-selected="false"
+            title="Headers, Footers &amp; Watermark"
+          >
+            <svg class="icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="2.8" y="2" width="10.4" height="12" rx="1.2" stroke="currentColor" stroke-width="1.35" />
+              <path d="M4.8 4.6h6.4M4.8 11.4h6.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            </svg>
+            <span>Headers</span>
+          </button>
+          <button
+            class="style-tab"
+            type="button"
+            role="tab"
+            data-tab="export"
+            aria-selected="false"
+            title="PNG / JPG Raster Export &amp; Custom CSS"
+          >
+            <svg class="icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M5.5 4.8L2.5 8l3 3.2M10.5 4.8L13.5 8l-3 3.2M8.8 3.5l-1.6 9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>Export &amp; CSS</span>
+          </button>
+        </div>
+
+        <button
+          id="btn-save-mdstyle"
+          class="icon-btn"
+          type="button"
+          title="Save current settings as .mdstyle.toml…"
+          aria-label="Save .mdstyle.toml"
+        >
+          <svg class="icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3 2.5h7.6L13.5 5.4v7.6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+            <path d="M5.2 2.5v3.2h4.6V2.5M5.2 13.5V9.2h5.6v4.3" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="style-tab-pane" data-tab-pane="page" role="tabpanel">
+        <div class="grid grid-3">
+          <label class="field" title="Paper size for PDF, DOCX, PNG, and JPG exports">
+            <span class="field-label">Page Size</span>
+            <select id="ctl-page-size" title="Paper size for PDF, DOCX, PNG, and JPG exports">
+              <option value="A4">A4</option>
+              <option value="Letter">Letter</option>
+              <option value="Legal">Legal</option>
+              <option value="A5">A5</option>
+              <option value="B5">B5</option>
+            </select>
+          </label>
+          <label class="field" title="Page orientation: Portrait (vertical) or Landscape (horizontal)">
+            <span class="field-label">Orientation</span>
+            <select id="ctl-orientation" title="Page orientation: Portrait (vertical) or Landscape (horizontal)">
+              <option value="portrait">Portrait</option>
+              <option value="landscape">Landscape</option>
+            </select>
+          </label>
+          <label class="field" title="Page margins CSS shorthand (e.g. 20mm, 1in 0.75in, or 20mm 15mm 20mm 15mm)">
+            <span class="field-label">Margins</span>
+            <input id="ctl-margins" type="text" value="20mm" placeholder="20mm" title="Page margins CSS shorthand (e.g. 20mm, 1in 0.75in, or 20mm 15mm 20mm 15mm)" />
+          </label>
+        </div>
+        <div class="checks">
+          <label class="check-pill" title="Generate a Table of Contents with page numbers in exports"><input id="ctl-toc" type="checkbox" /><span>TOC</span></label>
+          <label class="check-pill" title="Prefix headings with hierarchical numbering (e.g. 1, 1.1, 1.2)"><input id="ctl-num-headings" type="checkbox" /><span>Number Headings</span></label>
+          <label class="check-pill" title="Render a styled title, author, and date header from front-matter"><input id="ctl-cover" type="checkbox" /><span>Cover Header</span></label>
+        </div>
+      </div>
+
+      <div class="style-tab-pane hidden" data-tab-pane="typography" role="tabpanel">
+        <div class="grid grid-3">
+          <label class="field" title="Base body text font size in points (6–36 pt)">
+            <span class="field-label">Font (pt)</span>
+            <input id="ctl-font-size" type="number" min="6" max="36" step="0.5" value="11" placeholder="11" title="Base body text font size in points (6–36 pt)" />
+          </label>
+          <label class="field" title="Line height multiplier for body text (1.0–3.0)">
+            <span class="field-label">Line Height</span>
+            <input id="ctl-line-height" type="number" min="1.0" max="3.0" step="0.05" value="1.6" placeholder="1.6" title="Line height multiplier for body text (1.0–3.0)" />
+          </label>
+          <div class="field" title="Upload a custom TrueType (.ttf) font for PDF, PNG, and JPG exports">
+            <span class="field-label">Custom Font</span>
+            <button
+              id="btn-load-ttf"
+              class="btn-secondary btn-with-icon btn-field"
+              type="button"
+              title="Load Custom .ttf Font for PDF, PNG, and JPG exports…"
+            >
+              <svg class="icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3.5 13L7 3h2l3.5 10M4.8 9.8h6.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span id="ttf-label">Load .ttf…</span>
+            </button>
+          </div>
+        </div>
+        <div class="checks">
+          <label class="check-pill" title="Display line numbers next to fenced code blocks"><input id="ctl-linenos" type="checkbox" /><span>Code Line #</span></label>
+        </div>
+      </div>
+
+      <div class="style-tab-pane hidden" data-tab-pane="diagrams" role="tabpanel">
+        <div class="grid grid-3">
+          <label class="field" title="Mermaid diagram color palette (Auto matches the active style preset)">
+            <span class="field-label">Theme</span>
+            <select id="ctl-diagram-theme" title="Mermaid diagram color palette (Auto matches the active style preset)">
+              <option value="auto">Auto (Match Preset)</option>
+              <option value="default">Mermaid Default</option>
+              <option value="neutral">Neutral (Print)</option>
+              <option value="dark">Dark</option>
+              <option value="forest">Forest</option>
+              <option value="base">Base Accent</option>
+            </select>
+          </label>
+          <label class="field" title="Corner and border shape style for diagram nodes">
+            <span class="field-label">Look</span>
+            <select id="ctl-diagram-look" title="Corner and border shape style for diagram nodes">
+              <option value="modern">Modern</option>
+              <option value="classic">Classic</option>
+              <option value="rounded">Rounded</option>
+              <option value="sharp">Sharp</option>
+            </select>
+          </label>
+          <label class="field" title="Connector line routing style between diagram nodes">
+            <span class="field-label">Curve</span>
+            <select id="ctl-diagram-curve" title="Connector line routing style between diagram nodes">
+              <option value="smooth">Smooth</option>
+              <option value="orthogonal">Orthogonal</option>
+              <option value="straight">Straight</option>
+            </select>
+          </label>
+          <label class="field" title="Node and rank spacing density inside rendered diagrams">
+            <span class="field-label">Spacing</span>
+            <select id="ctl-diagram-spacing" title="Node and rank spacing density inside rendered diagrams">
+              <option value="normal">Normal</option>
+              <option value="compact">Compact</option>
+              <option value="spacious">Spacious</option>
+            </select>
+          </label>
+          <label class="field" title="Background behind rendered diagrams (Theme Card or Transparent)">
+            <span class="field-label">Background</span>
+            <select id="ctl-diagram-bg" title="Background behind rendered diagrams (Theme Card or Transparent)">
+              <option value="card">Theme Card</option>
+              <option value="transparent">Transparent</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="style-tab-pane hidden" data-tab-pane="headers" role="tabpanel">
+        <div class="grid grid-2">
+          <label class="field" title="Top-left running header. Tokens: {title}, {author}, {date}, {filename}, {page}, {pages}">
+            <span class="field-label">Header Left</span>
+            <input id="ctl-h-left" type="text" value="{title}" placeholder="{title}" title="Top-left running header. Tokens: {title}, {author}, {date}, {filename}, {page}, {pages}" />
+          </label>
+          <label class="field" title="Top-right running header. Tokens: {title}, {author}, {date}, {filename}, {page}, {pages}">
+            <span class="field-label">Header Right</span>
+            <input id="ctl-h-right" type="text" value="{date}" placeholder="{date}" title="Top-right running header. Tokens: {title}, {author}, {date}, {filename}, {page}, {pages}" />
+          </label>
+          <label class="field" title="Bottom-left running footer. Tokens: {title}, {author}, {date}, {filename}, {page}, {pages}">
+            <span class="field-label">Footer Left</span>
+            <input id="ctl-f-left" type="text" value="{author}" placeholder="{author}" title="Bottom-left running footer. Tokens: {title}, {author}, {date}, {filename}, {page}, {pages}" />
+          </label>
+          <label class="field" title="Bottom-right running footer. Tokens: {title}, {author}, {date}, {filename}, {page}, {pages}">
+            <span class="field-label">Footer Right</span>
+            <input id="ctl-f-right" type="text" value="Page {page} of {pages}" placeholder="Page {page} of {pages}" title="Bottom-right running footer. Tokens: {title}, {author}, {date}, {filename}, {page}, {pages}" />
+          </label>
+        </div>
+        <label class="field full" title="Optional diagonal watermark stamped across exported pages">
+          <span class="field-label">Watermark</span>
+          <input id="ctl-watermark" type="text" placeholder="Optional (e.g. DRAFT)" title="Optional diagonal watermark stamped across exported pages" />
         </label>
       </div>
-      <div class="checks">
-        <label><input id="ctl-toc" type="checkbox" /> TOC</label>
-        <label><input id="ctl-num-headings" type="checkbox" /> Number Headings</label>
-        <label><input id="ctl-cover" type="checkbox" /> Cover Header</label>
-        <label><input id="ctl-linenos" type="checkbox" /> Code Line #</label>
-        <label><input id="ctl-png-cont" type="checkbox" /> Continuous PNG</label>
-      </div>
-      <div class="grid">
-        <label>Header Left <input id="ctl-h-left" type="text" value="{title}" /></label>
-        <label>Header Right <input id="ctl-h-right" type="text" value="{date}" /></label>
-        <label>Footer Left <input id="ctl-f-left" type="text" value="{author}" /></label>
-        <label>Footer Right <input id="ctl-f-right" type="text" value="Page {page} of {pages}" /></label>
-      </div>
-      <label class="full">Custom CSS
-        <textarea id="ctl-custom-css" rows="3" placeholder="body { color: #1f2328; } h1 { color: #0969da; }"></textarea>
-      </label>
-      <div class="panel-actions">
-        <button id="btn-load-ttf" class="btn-secondary" type="button">Load Custom .ttf Font…</button>
-        <button id="btn-save-mdstyle" class="btn-secondary" type="button">Save .mdstyle.toml…</button>
+
+      <div class="style-tab-pane hidden" data-tab-pane="export" role="tabpanel">
+        <div class="grid grid-3 raster-grid">
+          <label class="field" title="Resolution in dots per inch for PNG and JPG exports (72–600 DPI)">
+            <span class="field-label">DPI (PNG/JPG)</span>
+            <input id="ctl-dpi" type="number" min="72" max="600" step="12" value="150" placeholder="150" title="Resolution in dots per inch for PNG and JPG exports (72–600 DPI)" />
+          </label>
+          <label class="field" title="JPEG compression quality from 10 (smallest) to 100 (best)">
+            <span class="field-label">JPG Quality</span>
+            <input id="ctl-jpg-quality" type="number" min="10" max="100" value="90" placeholder="90" title="JPEG compression quality from 10 (smallest) to 100 (best)" />
+          </label>
+          <div class="field" title="Stitch multi-page documents into one tall PNG instead of a ZIP of page PNGs">
+            <span class="field-label">PNG Mode</span>
+            <label class="check-pill check-pill-field" title="Stitch multi-page documents into one tall PNG instead of a ZIP of page PNGs"><input id="ctl-png-cont" type="checkbox" /><span>Continuous PNG</span></label>
+          </div>
+        </div>
+        <label class="field full" title="Custom CSS overrides applied to Preview/HTML and parsed for PDF/DOCX/PNG/JPG">
+          <span class="field-label">Custom CSS</span>
+          <textarea id="ctl-custom-css" rows="3" placeholder="body { color: #1f2328; } h1 { color: #0969da; }" title="Custom CSS overrides applied to Preview/HTML and parsed for PDF/DOCX/PNG/JPG"></textarea>
+        </label>
       </div>
     </section>
 
