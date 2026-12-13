@@ -1,0 +1,16 @@
+[package]
+name = "markdawn-docx"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[dependencies]
+markdawn-ast = { path = "../markdawn-ast" }
+markdawn-diagram = { path = "../markdawn-diagram" }
+markdawn-font = { path = "../markdawn-font" }
+markdawn-highlight = { path = "../markdawn-highlight" }
+markdawn-layout = { path = "../markdawn-layout" }
+markdawn-raster = { path = "../markdawn-raster" }
+markdawn-style = { path = "../markdawn-style" }
+markdawn-svg = { path = "../markdawn-svg" }
+miniz_oxide = "0.9"

@@ -8,8 +8,9 @@ Markdawn runs completely locally with **no external tools** (no headless browser
 
 ## Features
 
-### Multi-Format Export (`PDF`, `PNG`, `JPG`, `HTML`)
+### Multi-Format Export (`PDF`, `DOCX`, `PNG`, `JPG`, `HTML`)
 * **PDF 1.7**: Vector layout with embedded Unicode TrueType fonts (`DejaVu Sans` / `DejaVu Sans Mono`, or custom `.ttf` fonts), clickable external URLs and internal `#anchor` links, PDF sidebar bookmarks (`/Outlines`), repeating table headers across page breaks, running headers/footers, watermarks, and automatic Table of Contents with page numbers.
+* **Word (`.docx`)**: Native editable OOXML documents featuring Heading 1–6 outline styles, dynamic TOC fields, nested ordered/unordered/task lists, styled tables with repeating headers, syntax-highlighted code blocks, callouts, native OMML equations (`$...$` / `$$...$$`), dual-blip SVG + high-DPI PNG Mermaid diagrams and SVGs, embedded images, footnotes, running headers/footers with `PAGE`/`NUMPAGES`, watermarks, and dark-theme page backgrounds.
 * **PNG & JPG**: Anti-aliased software rasterizer (`72–600 DPI`, configurable JPEG quality) supporting single-page export, continuous vertical PNG strip, or multi-page `.zip` archives.
 * **Standalone HTML5**: Self-contained single-file HTML with embedded theme CSS, `@page` print layout, syntax-highlighted code blocks, LaTeX-style math formatting, and Base64-inlined local images.
 

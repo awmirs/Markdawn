@@ -9,7 +9,10 @@ pub mod zip;
 use std::io::Cursor;
 
 use markdawn_font::{FontRole, FontSet};
-use markdawn_layout::{DrawOp, ImagePayload, Page, PageDocument, PathCmd};
+use markdawn_layout::{
+    DrawOp, ImagePayload, Page, PageDocument, PathCmd, Rect, VectorOp, VectorScene,
+    sniff_embedded_image,
+};
 use markdawn_style::Rgba;
 
 use crate::canvas::Canvas;
@@ -113,6 +116,90 @@ pub fn render_raster(
         }
         _ => render_multi_page_zip(doc, fonts, &decoded_imgs, scale, format),
     }
+}
+
+/// Rasterizes a standalone `VectorScene` (diagram or compiled SVG) into an RGBA PNG.
+pub fn render_vector_scene_png(
+    scene: &VectorScene,
+    width_pt: f32,
+    height_pt: f32,
+    bg: Rgba,
+    fonts: &FontSet,
+    dpi: u16,
+) -> Result<Vec<u8>, String> {
+    let w_pt = width_pt.max(1.0);
+    let h_pt = height_pt.max(1.0);
+    let mut scale = f32::from(dpi.clamp(72, 600)) / 72.0;
+    loop {
+        let w_px = (w_pt * scale).round().max(1.0) as u64;
+        let h_px = (h_pt * scale).round().max(1.0) as u64;
+        if w_px.saturating_mul(h_px).saturating_mul(4) <= MAX_CANVAS_BYTES as u64 || scale <= 0.5 {
+            break;
+        }
+        scale *= 0.75;
+    }
+    let w_px = (w_pt * scale).round().max(1.0) as u32;
+    let h_px = (h_pt * scale).round().max(1.0) as u32;
+
+    let mut ops = Vec::with_capacity(scene.ops.len());
+    let mut decoded_imgs: Vec<DecodedImg> = Vec::new();
+    for op in &scene.ops {
+        match op {
+            VectorOp::Path { cmds, fill, stroke } => ops.push(DrawOp::Path {
+                cmds: cmds.clone(),
+                fill: fill.clone(),
+                stroke: stroke.clone(),
+            }),
+            VectorOp::Text {
+                x,
+                baseline_y,
+                linear,
+                text,
+                role,
+                size,
+                color,
+                underline,
+                line_through,
+            } => ops.push(DrawOp::VectorText {
+                x: *x,
+                baseline_y: *baseline_y,
+                linear: *linear,
+                text: text.clone(),
+                role: *role,
+                size_pt: *size,
+                color: *color,
+                underline: *underline,
+                line_through: *line_through,
+            }),
+            VectorOp::PushClip { cmds, rule } => ops.push(DrawOp::PushClip {
+                cmds: cmds.clone(),
+                rule: *rule,
+            }),
+            VectorOp::PopClip => ops.push(DrawOp::PopClip),
+            VectorOp::RasterImage { x, y, w, h, bytes } => {
+                if let Some(emb) = sniff_embedded_image(bytes.clone())
+                    && let Ok(dec) = decode_embedded(&emb.payload)
+                {
+                    let image_idx = decoded_imgs.len();
+                    decoded_imgs.push(dec);
+                    ops.push(DrawOp::Image {
+                        rect: Rect { x: *x, y: *y, w: *w, h: *h },
+                        image_idx,
+                    });
+                }
+            }
+        }
+    }
+
+    let page = Page {
+        width_pt: w_pt,
+        height_pt: h_pt,
+        ops,
+        links: Vec::new(),
+    };
+    let mut canvas = Canvas::new(w_px, h_px, bg)?;
+    paint_page_into(&mut canvas, &page, fonts, &decoded_imgs, scale, 0.0);
+    encode_png_rgba(&canvas.pixels, w_px, h_px)
 }
 
 fn render_multi_page_zip(
@@ -526,6 +613,22 @@ mod tests {
             .expect("Mermaid PNG render should succeed");
         assert!(out.bytes.starts_with(&[0x89, b'P', b'N', b'G']));
         assert!(out.bytes.len() > 1200);
+    }
+
+    #[test]
+    fn render_vector_scene_png_encodes_valid_rgba_png() {
+        let svg = markdawn_layout::parse_svg(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30"><rect x="2" y="2" width="56" height="26" fill="#0969da"/></svg>"##,
+        )
+        .unwrap();
+        let fonts = FontSet::standard_sans();
+        let scene = svg.compile(Rgba::rgb(0, 0, 0), &fonts);
+        let png = render_vector_scene_png(&scene, 60.0, 30.0, Rgba::rgb(255, 255, 255), &fonts, 144).unwrap();
+        assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+        let dec = png::Decoder::new(Cursor::new(png.as_slice()));
+        let info = dec.read_info().unwrap().info().clone();
+        assert_eq!(info.width, 120);
+        assert_eq!(info.height, 60);
     }
 
     #[test]

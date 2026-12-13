@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use markdawn_ast::parse;
+use markdawn_docx::render_docx;
 use markdawn_html::{
     base64_encode, infer_document_title, render_preview_with_fonts,
     render_standalone_html_with_fonts,
@@ -21,6 +22,7 @@ use crate::settings::{apply_doc_and_ui_overrides, resolve_style};
 pub enum ExportFormat {
     Html,
     Pdf,
+    Docx,
     Png,
     Jpg,
 }
@@ -30,6 +32,7 @@ impl ExportFormat {
         match self {
             Self::Html => "HTML",
             Self::Pdf => "PDF",
+            Self::Docx => "DOCX",
             Self::Png => "PNG",
             Self::Jpg => "JPG",
         }
@@ -39,6 +42,7 @@ impl ExportFormat {
         match s.trim().to_ascii_lowercase().as_str() {
             "export.html" | "html" => Some(Self::Html),
             "export.pdf" | "pdf" => Some(Self::Pdf),
+            "export.docx" | "docx" => Some(Self::Docx),
             "export.png" | "png" => Some(Self::Png),
             "export.jpg" | "jpg" | "jpeg" => Some(Self::Jpg),
             _ => None,
@@ -148,6 +152,17 @@ pub fn export_document(
                     paged.pages.len(),
                     bytes.len()
                 ),
+            })
+        }
+        ExportFormat::Docx => {
+            let fonts = assets.load_font_set(&style, custom_ttf);
+            let bytes = render_docx(&parsed, &style, &fonts, &vars, &assets)
+                .map_err(Error::Failed)?;
+            Ok(ExportArtifact {
+                filename: format!("{stem}.docx"),
+                summary: format!("Generated DOCX ({} bytes)", bytes.len()),
+                bytes,
+                is_utf8: false,
             })
         }
         ExportFormat::Png => {

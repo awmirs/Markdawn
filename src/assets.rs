@@ -1,5 +1,6 @@
 use std::sync::OnceLock;
 
+use markdawn_docx::MediaResolver;
 use markdawn_font::{FontFace, FontSet};
 use markdawn_html::{AssetResolver, encode_data_uri};
 use markdawn_layout::{EmbeddedImage, ImageProvider, sniff_embedded_image};
@@ -117,6 +118,17 @@ impl ImageProvider for ProjectAssets {
             self.load_bytes(trimmed)?
         };
         sniff_embedded_image(bytes)
+    }
+}
+
+impl MediaResolver for ProjectAssets {
+    fn resolve_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        let trimmed = path.trim();
+        if trimmed.starts_with("data:") {
+            decode_data_uri_bytes(trimmed)
+        } else {
+            self.load_bytes(trimmed)
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 id = "awmirs.markdawn"
 name = "Markdawn"
 version = "0.1.1"
-description = "Self-contained Markdown studio with live preview and styled HTML, PDF, PNG, and JPG export."
+description = "Self-contained Markdown studio with live preview and styled HTML, PDF, DOCX, PNG, and JPG export."
 license = "Apache-2.0"
 categories = ["tools", "languages"]
 icon = "assets/icon.svg"
@@ -53,6 +53,11 @@ id = "export.jpg"
 title = "Markdawn: Export as JPG"
 category = "Markdawn"
 
+[[contributes.commands]]
+id = "export.docx"
+title = "Markdawn: Export as Word (.docx)"
+category = "Markdawn"
+
 [[contributes.views]]
 id = "markdawn-studio"
 title = "Markdawn"
@@ -94,6 +99,11 @@ command = "export.jpg"
 submenu = "Markdawn"
 
 [[contributes.menus]]
+menu = "editor.context"
+command = "export.docx"
+submenu = "Markdawn"
+
+[[contributes.menus]]
 menu = "editor.title"
 command = "open.studio"
 
@@ -121,3 +131,7 @@ command = "export.jpg"
 [[contributes.menus]]
 menu = "tools"
 command = "export.html"
+
+[[contributes.menus]]
+menu = "tools"
+command = "export.docx"

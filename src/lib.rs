@@ -108,6 +108,7 @@ impl Plugin for Markdawn {
             }
             "export.html" => self.run_export_command(ExportFormat::Html, ctx),
             "export.pdf" => self.run_export_command(ExportFormat::Pdf, ctx),
+            "export.docx" => self.run_export_command(ExportFormat::Docx, ctx),
             "export.png" => self.run_export_command(ExportFormat::Png, ctx),
             "export.jpg" => self.run_export_command(ExportFormat::Jpg, ctx),
             _ => Err(Error::NotFound(format!("unknown command: {id}"))),
@@ -670,6 +671,35 @@ mod tests {
                 .as_deref()
                 .is_some_and(|j| j.contains("SPEC.pdf") && j.contains("base64"))
         );
+    }
+
+    #[test]
+    fn smoke_docx_command_and_webview_export() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.open_editor(
+            "/project/WORD.md",
+            "markdown",
+            "# Word Spec\n\nMath $a^2 + b^2 = c^2$ and **bold**.",
+            &[],
+        );
+
+        let mut plugin = Markdawn::default();
+        plugin
+            .run_command("export.docx", &host.invocation(), None)
+            .unwrap();
+
+        let notes = host.notifications();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].body.contains("Generated DOCX"));
+        let pending = plugin.pending_export_json.as_deref().unwrap();
+        assert!(pending.contains("WORD.docx") && pending.contains("base64"));
+
+        let raw = r##"{"kind":"export","format":"docx","name":"WORD.md","text":"# Docx\n\n- item 1","overrides":{"preset":"academic-serif"}}"##;
+        plugin
+            .handle("markdawn-studio", ViewEvent::Message(raw.into()), &host.invocation())
+            .unwrap();
+        assert_eq!(host.notifications().len(), 2);
+        assert!(host.notifications()[1].body.contains("Generated DOCX"));
     }
 
     #[test]

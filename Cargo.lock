@@ -141,6 +141,7 @@ version = "0.1.1"
 dependencies = [
  "markdawn-ast",
  "markdawn-diagram",
+ "markdawn-docx",
  "markdawn-font",
  "markdawn-html",
  "markdawn-layout",
@@ -163,6 +164,21 @@ dependencies = [
  "markdawn-font",
  "markdawn-style",
  "markdawn-svg",
+]
+
+[[package]]
+name = "markdawn-docx"
+version = "0.1.0"
+dependencies = [
+ "markdawn-ast",
+ "markdawn-diagram",
+ "markdawn-font",
+ "markdawn-highlight",
+ "markdawn-layout",
+ "markdawn-raster",
+ "markdawn-style",
+ "markdawn-svg",
+ "miniz_oxide 0.9.1",
 ]
 
 [[package]]
