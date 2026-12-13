@@ -10,6 +10,7 @@
   let hasBoundDocument = false;
   const btnLoadTtf = document.getElementById("btn-load-ttf");
   const btnSaveStyle = document.getElementById("btn-save-mdstyle");
+  const ctlSyncScroll = document.getElementById("ctl-sync-scroll");
 
   const ctl = {
     preset: document.getElementById("ctl-preset"),
@@ -53,6 +54,25 @@
   let renderSeq = 0;
   const svgCanvasCache = new Map();
 
+  // Bidirectional smooth scroll-sync state
+  let syncScrollEnabled = ctlSyncScroll ? ctlSyncScroll.checked : true;
+  let totalDocLines = 1;
+  let lastEditorLine = null;
+  let cachedAnchors = null;
+  let cachedAnchorHeight = -1;
+  let followRaf = 0;
+  let followLastTime = 0;
+  let followPos = 0;
+  let followAppliedTop = 0;
+  let followTargetY = null;
+  let isProgrammaticScroll = false;
+  let suppressPreviewEchoUntil = 0;
+  let suppressEditorFollowUntil = 0;
+  let scrollEditorTimer = null;
+  let lastSentEditorAt = 0;
+  let lastSentEditorLine = -1;
+  let pendingEditorScrollLine = null;
+
   function schedulePreview(delayMs) {
     if (changeTimer) clearTimeout(changeTimer);
     changeTimer = setTimeout(function () {
@@ -69,6 +89,7 @@
     resizeTimer = setTimeout(function () {
       resizeTimer = null;
       previewWrapEl.classList.remove("is-resizing");
+      invalidateScrollAnchors();
     }, 180);
   });
 
@@ -249,11 +270,18 @@
 
     const sx = previewWrapEl.scrollLeft;
     const sy = previewWrapEl.scrollTop;
+    isProgrammaticScroll = true;
     previewEl.innerHTML = "";
     while (tmp.firstChild) {
       previewEl.appendChild(tmp.firstChild);
     }
     previewWrapEl.scrollTo(sx, sy);
+    followAppliedTop = previewWrapEl.scrollTop;
+    isProgrammaticScroll = false;
+    invalidateScrollAnchors();
+    if (syncScrollEnabled && followTargetY !== null && lastEditorLine !== null) {
+      followTargetY = scrollTopForLine(lastEditorLine);
+    }
 
     if (!pendingJobs.length) return;
 
@@ -315,6 +343,262 @@
       diagramSpacing: ctl.diagramSpacing.value,
       diagramBackground: ctl.diagramBackground.value,
     };
+  }
+
+  function prefersReducedMotion() {
+    return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function invalidateScrollAnchors() {
+    cachedAnchors = null;
+    cachedAnchorHeight = -1;
+  }
+
+  function getScrollAnchors() {
+    const h = previewEl.scrollHeight;
+    if (cachedAnchors && cachedAnchorHeight === h) return cachedAnchors;
+    const wrapRect = previewWrapEl.getBoundingClientRect();
+    const baseScroll = previewWrapEl.scrollTop;
+    const nodes = previewEl.querySelectorAll("[data-source-line]");
+    const anchors = [];
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      // Prefer leaf source-line nodes so nested containers don't overlap child blocks/items
+      if (el.querySelector("[data-source-line]")) continue;
+      const sLine = parseInt(el.getAttribute("data-source-line") || "0", 10);
+      if (!sLine || sLine < 1) continue;
+      const eLineRaw = parseInt(el.getAttribute("data-source-end") || String(sLine), 10);
+      const line = sLine - 1;
+      const endLine = Math.max(line, (eLineRaw || sLine) - 1);
+      const rect = el.getBoundingClientRect();
+      const top = Math.max(0, rect.top - wrapRect.top + baseScroll);
+      const bottom = Math.max(top, rect.bottom - wrapRect.top + baseScroll);
+      anchors.push({ line, endLine, top, bottom });
+    }
+    anchors.sort(function (a, b) {
+      return a.line - b.line || a.top - b.top;
+    });
+    cachedAnchors = anchors;
+    cachedAnchorHeight = h;
+    return anchors;
+  }
+
+  function contentYForLine(targetLine) {
+    const anchors = getScrollAnchors();
+    const docH = Math.max(previewEl.scrollHeight, previewWrapEl.scrollHeight);
+    if (!anchors.length || targetLine <= 0) return 0;
+    if (totalDocLines > 1 && targetLine >= totalDocLines - 1) return docH;
+    let lo = 0;
+    let hi = anchors.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (anchors[mid].line <= targetLine) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo === 0) {
+      const first = anchors[0];
+      return first.line > 0 ? (targetLine / first.line) * first.top : 0;
+    }
+    const a = anchors[lo - 1];
+    const b = anchors[lo];
+    if (targetLine <= a.endLine) {
+      const span = Math.max(1, a.endLine - a.line + 1);
+      const frac = Math.min(1, Math.max(0, (targetLine - a.line) / span));
+      return a.top + frac * (a.bottom - a.top);
+    }
+    if (b && b.line > a.endLine) {
+      const gap = Math.max(1, b.line - a.endLine);
+      const frac = Math.min(1, Math.max(0, (targetLine - a.endLine) / gap));
+      return a.bottom + frac * (b.top - a.bottom);
+    }
+    const remLines = Math.max(1, (totalDocLines - 1) - a.endLine);
+    const frac = Math.min(1, Math.max(0, (targetLine - a.endLine) / remLines));
+    return a.bottom + frac * Math.max(0, docH - a.bottom);
+  }
+
+  function lineForContentY(y) {
+    const anchors = getScrollAnchors();
+    const docH = Math.max(previewEl.scrollHeight, previewWrapEl.scrollHeight);
+    const maxLine = Math.max(0, totalDocLines - 1);
+    if (!anchors.length || y <= 0) return 0;
+    if (y >= docH) return maxLine;
+    let lo = 0;
+    let hi = anchors.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (anchors[mid].top <= y) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo === 0) {
+      const first = anchors[0];
+      return first.top > 0 ? Math.max(0, (y / first.top) * first.line) : 0;
+    }
+    const a = anchors[lo - 1];
+    const b = anchors[lo];
+    if (y <= a.bottom) {
+      const h = Math.max(1, a.bottom - a.top);
+      const frac = Math.min(1, Math.max(0, (y - a.top) / h));
+      return a.line + frac * Math.max(0, a.endLine - a.line + 1);
+    }
+    if (b && b.top > a.bottom) {
+      const h = Math.max(1, b.top - a.bottom);
+      const frac = Math.min(1, Math.max(0, (y - a.bottom) / h));
+      return a.endLine + frac * Math.max(1, b.line - a.endLine);
+    }
+    const tailH = Math.max(1, docH - a.bottom);
+    const frac = Math.min(1, Math.max(0, (y - a.bottom) / tailH));
+    return Math.min(maxLine, a.endLine + frac * Math.max(0, maxLine - a.endLine));
+  }
+
+  function scrollTopForLine(targetLine) {
+    const maxScroll = Math.max(0, previewWrapEl.scrollHeight - previewWrapEl.clientHeight);
+    if (maxScroll <= 0 || targetLine <= 0) return 0;
+    if (totalDocLines > 1 && targetLine >= totalDocLines - 1) return maxScroll;
+    const y = contentYForLine(targetLine);
+    return Math.min(maxScroll, Math.max(0, y - previewWrapEl.clientHeight * 0.5));
+  }
+
+  function focalLineFromPreviewScroll() {
+    const st = previewWrapEl.scrollTop;
+    const ch = previewWrapEl.clientHeight;
+    const maxScroll = Math.max(0, previewWrapEl.scrollHeight - ch);
+    const maxLine = Math.max(0, totalDocLines - 1);
+    if (maxScroll <= 0 || st <= 1) return 0;
+    if (st >= maxScroll - 2) return maxLine;
+    const edgeRamp = Math.min(28, maxScroll * 0.15);
+    let focalY;
+    if (st < edgeRamp && edgeRamp > 0) {
+      focalY = (st / edgeRamp) * (st + ch * 0.5);
+    } else if (maxScroll - st < edgeRamp && edgeRamp > 0) {
+      const t = (maxScroll - st) / edgeRamp;
+      const centerY = st + ch * 0.5;
+      const bottomY = previewWrapEl.scrollHeight;
+      focalY = bottomY - t * (bottomY - centerY);
+    } else {
+      focalY = st + ch * 0.5;
+    }
+    return Math.min(maxLine, Math.max(0, Math.round(lineForContentY(focalY))));
+  }
+
+  function stopFollowAnimation() {
+    if (followRaf) {
+      cancelAnimationFrame(followRaf);
+      followRaf = 0;
+    }
+    followTargetY = null;
+  }
+
+  function stepFollowPreview(now) {
+    followRaf = 0;
+    if (!syncScrollEnabled || followTargetY === null) return;
+    if (Math.abs(previewWrapEl.scrollTop - followAppliedTop) > 2) {
+      followTargetY = null;
+      return;
+    }
+    const dest = followTargetY;
+    const dt = Math.max(0, Math.min(now - followLastTime, 64));
+    followLastTime = now;
+    followPos += (dest - followPos) * (1 - Math.exp(-dt / 42));
+    isProgrammaticScroll = true;
+    suppressPreviewEchoUntil = performance.now() + 220;
+    if (Math.abs(followPos - dest) < 0.75 || prefersReducedMotion()) {
+      previewWrapEl.scrollTop = dest;
+      followAppliedTop = previewWrapEl.scrollTop;
+      isProgrammaticScroll = false;
+      followTargetY = null;
+      return;
+    }
+    previewWrapEl.scrollTop = followPos;
+    followAppliedTop = previewWrapEl.scrollTop;
+    isProgrammaticScroll = false;
+    followRaf = requestAnimationFrame(stepFollowPreview);
+  }
+
+  function followEditorLine(line, immediate) {
+    lastEditorLine = line;
+    if (!syncScrollEnabled) return;
+    if (performance.now() < suppressEditorFollowUntil) return;
+    const dest = scrollTopForLine(line);
+    if (Math.abs(previewWrapEl.scrollTop - dest) < 1.5 && !followRaf) return;
+    if (immediate || prefersReducedMotion()) {
+      stopFollowAnimation();
+      isProgrammaticScroll = true;
+      suppressPreviewEchoUntil = performance.now() + 220;
+      previewWrapEl.scrollTop = dest;
+      followAppliedTop = previewWrapEl.scrollTop;
+      isProgrammaticScroll = false;
+      return;
+    }
+    followTargetY = dest;
+    if (!followRaf) {
+      followPos = previewWrapEl.scrollTop;
+      followAppliedTop = followPos;
+      followLastTime = performance.now();
+      followRaf = requestAnimationFrame(stepFollowPreview);
+    }
+  }
+
+  function flushEditorScroll() {
+    scrollEditorTimer = null;
+    if (!syncScrollEnabled || pendingEditorScrollLine === null) return;
+    const line = pendingEditorScrollLine;
+    pendingEditorScrollLine = null;
+    if (line === lastSentEditorLine) return;
+    lastSentEditorLine = line;
+    lastSentEditorAt = performance.now();
+    if (window.openidea && window.openidea.editor && typeof window.openidea.editor.scrollTo === "function") {
+      window.openidea.editor.scrollTo(line);
+    } else {
+      postToPlugin({ kind: "scroll_editor", line: line });
+    }
+  }
+
+  function scheduleEditorScroll(line) {
+    if (!syncScrollEnabled) return;
+    pendingEditorScrollLine = line;
+    const now = performance.now();
+    const elapsed = now - lastSentEditorAt;
+    if (elapsed >= 65 && !scrollEditorTimer) {
+      flushEditorScroll();
+    } else if (!scrollEditorTimer) {
+      scrollEditorTimer = setTimeout(flushEditorScroll, Math.max(16, 65 - elapsed));
+    }
+  }
+
+  previewWrapEl.addEventListener("wheel", stopFollowAnimation, { passive: true });
+  previewWrapEl.addEventListener("touchstart", stopFollowAnimation, { passive: true });
+  previewWrapEl.addEventListener("pointerdown", stopFollowAnimation, { passive: true });
+  previewWrapEl.addEventListener(
+    "scroll",
+    function () {
+      if (!syncScrollEnabled) return;
+      if (isProgrammaticScroll) return;
+      if (performance.now() < suppressPreviewEchoUntil && Math.abs(previewWrapEl.scrollTop - followAppliedTop) <= 2) {
+        return;
+      }
+      stopFollowAnimation();
+      suppressEditorFollowUntil = performance.now() + 260;
+      scheduleEditorScroll(focalLineFromPreviewScroll());
+    },
+    { passive: true }
+  );
+
+  if (ctlSyncScroll) {
+    ctlSyncScroll.addEventListener("change", function () {
+      syncScrollEnabled = ctlSyncScroll.checked;
+      postToPlugin({ kind: "set_sync_scroll", enabled: syncScrollEnabled });
+      if (!syncScrollEnabled) {
+        stopFollowAnimation();
+        if (scrollEditorTimer) {
+          clearTimeout(scrollEditorTimer);
+          scrollEditorTimer = null;
+        }
+        pendingEditorScrollLine = null;
+      } else {
+        lastSentEditorLine = -1;
+        if (lastEditorLine !== null) followEditorLine(lastEditorLine, false);
+      }
+    });
   }
 
   function postToPlugin(payload) {
@@ -452,6 +736,9 @@
         }
         if (msg.kind === "preview") {
           if (msg.docName) docNameEl.textContent = msg.docName;
+          if (typeof msg.lineCount === "number" && msg.lineCount > 0) {
+            totalDocLines = msg.lineCount;
+          }
           const nextCss = msg.css || "";
           if (nextCss !== lastCss) {
             lastCss = nextCss;
@@ -459,6 +746,14 @@
           }
           renderPreviewWithSvgCache(msg.html || "");
           if (msg.stats) statsEl.textContent = msg.stats;
+        } else if (msg.kind === "sync_scroll_state") {
+          syncScrollEnabled = !!msg.enabled;
+          if (ctlSyncScroll) ctlSyncScroll.checked = syncScrollEnabled;
+          if (!syncScrollEnabled) stopFollowAnimation();
+        } else if (msg.kind === "editor_scroll") {
+          if (typeof msg.line === "number") {
+            followEditorLine(msg.line, false);
+          }
         } else if (msg.kind === "export_ready") {
           statsEl.textContent = "Exported";
           const data = msg.encoding === "utf8" ? msg.data : base64ToBytes(msg.data);
@@ -468,6 +763,16 @@
           });
         } else if (msg.kind === "error") {
           statsEl.textContent = "Error";
+        }
+      });
+    }
+
+    if (window.openidea.editor && typeof window.openidea.editor.onViewport === "function") {
+      window.openidea.editor.onViewport(function (vp) {
+        if (vp && typeof vp.firstLine === "number") {
+          if (typeof vp.lineCount === "number" && vp.lineCount > 0) totalDocLines = vp.lineCount;
+          const midLine = typeof vp.lastLine === "number" ? (vp.firstLine + vp.lastLine) * 0.5 : vp.firstLine;
+          followEditorLine(midLine, false);
         }
       });
     }

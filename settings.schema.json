@@ -66,6 +66,12 @@
       "title": "Show Code Block Line Numbers",
       "default": false
     },
+    "syncScroll": {
+      "type": "boolean",
+      "title": "Sync Preview and Editor Scrolling (Beta)",
+      "description": "Synchronize scrolling between the Markdown preview and editor (preview scroll moves editor; editor cursor/clicks move preview).",
+      "default": true
+    },
     "dpi": {
       "type": "integer",
       "title": "PNG / JPG Export Resolution (DPI)",

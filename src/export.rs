@@ -101,10 +101,11 @@ fn build_preview_with_style(
     let vars = build_template_vars(parsed, doc_name);
     let preview = render_preview_with_fonts(parsed, style, &vars, &assets, &fonts);
     let words = text.split_whitespace().count();
+    let line_count = text.bytes().filter(|&b| b == b'\n').count() + 1;
     let stats = format!("{words} words • {} blocks", parsed.blocks.len());
 
     format!(
-        r#"{{"kind":"preview","docName":"{}","css":"{}","html":"{}","stats":"{}"}}"#,
+        r#"{{"kind":"preview","docName":"{}","css":"{}","html":"{}","stats":"{}","lineCount":{line_count}}}"#,
         escape_json(doc_name),
         escape_json(&preview.css),
         escape_json(&preview.body_html),
@@ -305,6 +306,12 @@ pub enum WebRequest {
         name: String,
         base64: String,
     },
+    SetSyncScroll {
+        enabled: bool,
+    },
+    ScrollEditor {
+        line: u32,
+    },
     IndexFiles,
 }
 
@@ -343,12 +350,22 @@ pub fn parse_web_request(raw: &str) -> Option<WebRequest> {
             name: top.get("name").cloned().unwrap_or_else(|| "custom.ttf".into()),
             base64: top.get("base64").cloned().unwrap_or_default(),
         }),
+        "set_sync_scroll" => Some(WebRequest::SetSyncScroll {
+            enabled: top.get("enabled").is_some_and(|v| v == "true"),
+        }),
+        "scroll_editor" => Some(WebRequest::ScrollEditor {
+            line: top
+                .get("line")
+                .and_then(|v| v.parse::<f64>().ok())
+                .map(|n| n.max(0.0).round() as u32)
+                .unwrap_or(0),
+        }),
         "index_files" => Some(WebRequest::IndexFiles),
         _ => None,
     }
 }
 
-fn parse_json_flat_object(src: &str) -> Option<BTreeMap<String, String>> {
+pub fn parse_json_flat_object(src: &str) -> Option<BTreeMap<String, String>> {
     let bytes = src.as_bytes();
     let mut i = skip_ws(bytes, 0);
     if bytes.get(i).copied() != Some(b'{') {

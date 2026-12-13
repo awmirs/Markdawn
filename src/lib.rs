@@ -5,7 +5,7 @@ mod settings;
 
 use export::{
     ExportFormat, WebRequest, base64_decode, build_export_ready_json,
-    build_preview_payload_cached, export_document, parse_web_request,
+    build_preview_payload_cached, export_document, parse_json_flat_object, parse_web_request,
 };
 use markdawn_font::TtfFace;
 use markdawn_style::DocumentStyle;
@@ -37,6 +37,8 @@ struct Markdawn {
     cached_base_style: Option<(Option<String>, u64, DocumentStyle)>,
     cached_preview: Option<(u64, String)>,
     cached_diags: Option<(String, u64, Vec<Diagnostic>)>,
+    sync_scroll: Option<bool>,
+    last_caret_line: Option<(String, u32)>,
 }
 
 impl Plugin for Markdawn {
@@ -53,6 +55,15 @@ impl Plugin for Markdawn {
                     if Self::is_markdown_path(path) {
                         self.cache_project_doc(ctx, None, path);
                         should_sync = true;
+                        if self.is_sync_scroll_enabled()
+                            && let Some(ed) = ctx.editor()
+                            && let Ok(sels) = ed.selections()
+                            && let Some(first) = sels.first()
+                        {
+                            let line = first.start.line;
+                            self.last_caret_line = Some((path.clone(), line));
+                            self.post_editor_scroll(line, true);
+                        }
                     }
                 }
                 Event::DocumentChanged(dc) => {
@@ -67,10 +78,36 @@ impl Plugin for Markdawn {
                     self.cached_base_style = None;
                     self.cached_preview = None;
                 }
-                Event::Other { kind, .. } if kind == "settings-changed" => {
+                Event::Other { kind, data } if kind == "caret-moved" => {
+                    if let Some((path, line, settled)) = parse_caret_moved_payload(data)
+                        && Self::is_markdown_path(&path)
+                    {
+                        let matches_active = self
+                            .active_doc
+                            .as_ref()
+                            .and_then(|(p, _, _)| p.as_deref())
+                            .is_none_or(|p| Self::paths_match(p, &path));
+                        if matches_active {
+                            if self.active_doc.is_none() {
+                                self.cache_project_doc(ctx, None, &path);
+                                should_sync = true;
+                            }
+                            self.last_caret_line = Some((path, line));
+                            if self.is_sync_scroll_enabled() {
+                                self.post_editor_scroll(line, settled);
+                            }
+                        }
+                    }
+                }
+                Event::Other { kind, data } if kind == "settings-changed" => {
                     self.style_epoch = self.style_epoch.wrapping_add(1);
                     self.cached_base_style = None;
                     self.cached_preview = None;
+                    if data.contains("syncScroll")
+                        && let Some(val) = host::setting_bool("syncScroll")
+                    {
+                        self.set_sync_scroll_state(val);
+                    }
                     should_sync = true;
                 }
                 _ => {}
@@ -237,11 +274,24 @@ impl Markdawn {
                 if !overrides.is_empty() {
                     self.last_overrides = Some(overrides);
                 }
+                let sync_enabled = self.is_sync_scroll_enabled();
+                let _ = host::post_view_message(
+                    view,
+                    &format!(r#"{{"kind":"sync_scroll_state","enabled":{sync_enabled}}}"#),
+                );
                 if let Some(pending) = self.pending_export_json.take() {
                     let _ = host::post_view_message(view, &pending);
                 }
                 if !skip_preview {
                     let _ = self.push_live_preview(view, ctx);
+                }
+                if sync_enabled
+                    && let Some(line) = self.current_caret_line_for_view(ctx)
+                {
+                    let _ = host::post_view_message(
+                        view,
+                        &format!(r#"{{"kind":"editor_scroll","line":{line},"settled":true}}"#),
+                    );
                 }
             }
             WebRequest::IndexFiles => {
@@ -321,6 +371,17 @@ impl Markdawn {
                     &format!("Loaded custom TrueType font: {name}"),
                 );
             }
+            WebRequest::SetSyncScroll { enabled } => {
+                self.set_sync_scroll_state(enabled);
+                if enabled && let Some(line) = self.current_caret_line_for_view(ctx) {
+                    self.post_editor_scroll(line, true);
+                }
+            }
+            WebRequest::ScrollEditor { line } => {
+                if self.is_sync_scroll_enabled() {
+                    self.reveal_editor_line(ctx, line);
+                }
+            }
         }
         Ok(())
     }
@@ -352,6 +413,7 @@ impl Markdawn {
         let _ = host::subscribe(EventKind::FileOpened);
         let _ = host::subscribe(EventKind::FilesChanged);
         let _ = host::subscribe(EventKind::SettingsChanged);
+        let _ = host::subscribe(EventKind::CaretMoved);
         self.subscribed = true;
     }
 
@@ -507,6 +569,88 @@ impl Markdawn {
         let _ = host::post_view_message(view, &preview_json);
         Ok(())
     }
+
+    fn paths_match(a: &str, b: &str) -> bool {
+        a == b || a.ends_with(&format!("/{b}")) || b.ends_with(&format!("/{a}"))
+    }
+
+    fn is_sync_scroll_enabled(&mut self) -> bool {
+        if let Some(v) = self.sync_scroll {
+            return v;
+        }
+        let stored = host::storage::get("sync_scroll")
+            .ok()
+            .flatten()
+            .and_then(|s| match s.as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            });
+        let resolved = stored
+            .or_else(|| host::setting_bool("syncScroll"))
+            .unwrap_or(true);
+        self.sync_scroll = Some(resolved);
+        resolved
+    }
+
+    fn set_sync_scroll_state(&mut self, enabled: bool) {
+        self.sync_scroll = Some(enabled);
+        let _ = host::storage::set("sync_scroll", if enabled { "true" } else { "false" });
+        let msg = format!(r#"{{"kind":"sync_scroll_state","enabled":{enabled}}}"#);
+        let _ = host::post_view_message("markdawn-studio", &msg);
+        let _ = host::post_view_message("markdawn-preview", &msg);
+    }
+
+    fn post_editor_scroll(&self, line: u32, settled: bool) {
+        let msg = format!(r#"{{"kind":"editor_scroll","line":{line},"settled":{settled}}}"#);
+        let _ = host::post_view_message("markdawn-studio", &msg);
+        let _ = host::post_view_message("markdawn-preview", &msg);
+    }
+
+    fn current_caret_line_for_view(&mut self, ctx: &Invocation) -> Option<u32> {
+        if let Some(ed) = ctx.editor()
+            && Self::is_markdown_path(&ed.path())
+            && let Ok(sels) = ed.selections()
+            && let Some(first) = sels.first()
+        {
+            let line = first.start.line;
+            self.last_caret_line = Some((ed.path(), line));
+            return Some(line);
+        }
+        if let Some((ref cpath, line)) = self.last_caret_line {
+            let active_matches = self
+                .active_doc
+                .as_ref()
+                .and_then(|(p, _, _)| p.as_deref())
+                .is_none_or(|p| Self::paths_match(p, cpath));
+            if active_matches {
+                return Some(line);
+            }
+        }
+        None
+    }
+
+    fn reveal_editor_line(&self, ctx: &Invocation, line: u32) {
+        let Some(ed) = ctx.editor() else {
+            return;
+        };
+        let ed_path = ed.path();
+        if !Self::is_markdown_path(&ed_path) {
+            return;
+        }
+        if let Some((Some(ref ap), _, _)) = self.active_doc
+            && !Self::paths_match(ap, &ed_path)
+        {
+            return;
+        }
+        let Ok(doc) = ed.document() else {
+            return;
+        };
+        let max_line = doc.text.bytes().filter(|&b| b == b'\n').count() as u32;
+        let target = line.min(max_line);
+        let pos = Position::new(target, 0);
+        let _ = ed.reveal(Range::new(pos, pos));
+    }
 }
 
 impl Views for Markdawn {
@@ -601,6 +745,14 @@ fn apply_utf16_changes(text: &mut String, changes: &[DocumentTextChange]) -> boo
         text.replace_range(start..end, insert);
     }
     true
+}
+
+fn parse_caret_moved_payload(raw: &str) -> Option<(String, u32, bool)> {
+    let map = parse_json_flat_object(raw)?;
+    let path = map.get("path")?.clone();
+    let line = map.get("line")?.parse::<u32>().ok()?;
+    let settled = map.get("settled").is_some_and(|v| v == "true");
+    Some((path, line, settled))
 }
 
 fn utf16_offset_to_byte(text: &str, target_units: u32) -> Option<usize> {
@@ -931,5 +1083,94 @@ mod tests {
         let after = apply_editor_edits(&doc.text, &mixed_edits);
         assert!(after.contains("    | A | B |\n    |---|---|\n    | x | y | KEEP_ME |\n"));
         assert!(after.contains("| Col1 | Col2 |\n| ---- | ---- |\n| a    | b    |\n"));
+    }
+
+    #[test]
+    fn scroll_sync_handles_caret_moved_toggle_and_editor_reveal() {
+        let host = openidea_plugin::mock::MockHost::install();
+        host.open_editor(
+            "/project/GUIDE.md",
+            "markdown",
+            "# L0\nL1\nL2\nL3\nL4\nL5\nL6\nL7\nL8\nL9",
+            &[],
+        );
+
+        let mut plugin = Markdawn::default();
+        plugin.activate(&openidea_plugin::Context::default()).unwrap();
+        plugin
+            .handle(
+                "markdawn-studio",
+                ViewEvent::Message(r##"{"kind":"ready","skipPreview":false,"overrides":{}}"##.into()),
+                &host.invocation(),
+            )
+            .unwrap();
+        let studio_msgs = || {
+            host.view_messages()
+                .into_iter()
+                .filter(|(v, _)| v == "markdawn-studio")
+                .map(|(_, m)| m)
+                .collect::<Vec<_>>()
+        };
+        let msgs = studio_msgs();
+        assert!(msgs.iter().any(|m| m.contains(r#""kind":"sync_scroll_state","enabled":true"#)));
+        assert!(msgs.iter().any(|m| m.contains(r#""lineCount":10"#)));
+
+        // 1. Editor caret moved -> posts editor_scroll to views
+        plugin.handle_events(
+            &[Event::Other {
+                kind: "caret-moved".into(),
+                data: r##"{"path":"/project/GUIDE.md","line":5,"col":0,"settled":true}"##.into(),
+            }],
+            &host.invocation(),
+        );
+        let msgs = studio_msgs();
+        assert!(msgs.iter().any(|m| m.contains(r#""kind":"editor_scroll","line":5,"settled":true"#)));
+
+        // 2. Preview scrolled -> reveals line in editor (clamped safely) without moving caret
+        plugin
+            .handle(
+                "markdawn-studio",
+                ViewEvent::Message(r##"{"kind":"scroll_editor","line":7}"##.into()),
+                &host.invocation(),
+            )
+            .unwrap();
+        plugin
+            .handle(
+                "markdawn-studio",
+                ViewEvent::Message(r##"{"kind":"scroll_editor","line":999}"##.into()),
+                &host.invocation(),
+            )
+            .unwrap();
+        let revealed = host.revealed_ranges();
+        assert_eq!(revealed.len(), 2);
+        assert_eq!(revealed[0], Range::new(Position::new(7, 0), Position::new(7, 0)));
+        assert_eq!(revealed[1], Range::new(Position::new(9, 0), Position::new(9, 0)));
+
+        // 3. Disabling sync scroll persists and suppresses both directions
+        plugin
+            .handle(
+                "markdawn-studio",
+                ViewEvent::Message(r##"{"kind":"set_sync_scroll","enabled":false}"##.into()),
+                &host.invocation(),
+            )
+            .unwrap();
+        assert_eq!(host::storage::get("sync_scroll").unwrap().as_deref(), Some("false"));
+        let before_count = studio_msgs().len();
+        plugin.handle_events(
+            &[Event::Other {
+                kind: "caret-moved".into(),
+                data: r##"{"path":"/project/GUIDE.md","line":2,"col":0,"settled":true}"##.into(),
+            }],
+            &host.invocation(),
+        );
+        assert_eq!(studio_msgs().len(), before_count);
+        plugin
+            .handle(
+                "markdawn-studio",
+                ViewEvent::Message(r##"{"kind":"scroll_editor","line":1}"##.into()),
+                &host.invocation(),
+            )
+            .unwrap();
+        assert_eq!(host.revealed_ranges().len(), 2);
     }
 }

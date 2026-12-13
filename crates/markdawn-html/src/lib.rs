@@ -486,6 +486,10 @@ fn render_block(
     out: &mut String,
 ) {
     let line = doc.line_index.line_of(block.span.start);
+    let end_line = doc
+        .line_index
+        .line_of(block.span.end.saturating_sub(1).max(block.span.start))
+        .max(line);
     match &block.kind {
         BlockKind::Heading {
             level,
@@ -499,7 +503,7 @@ fn render_block(
             };
             *h_idx += 1;
             out.push_str(&format!(
-                "<h{level} id=\"{}\" data-source-line=\"{line}\">{}{}</h{level}>\n",
+                "<h{level} id=\"{}\" data-source-line=\"{line}\" data-source-end=\"{end_line}\">{}{}</h{level}>\n",
                 escape_html(slug),
                 escape_html(&prefix),
                 render_inlines(inlines, assets)
@@ -507,7 +511,7 @@ fn render_block(
         }
         BlockKind::Paragraph(inlines) => {
             out.push_str(&format!(
-                "<p data-source-line=\"{line}\">{}</p>\n",
+                "<p data-source-line=\"{line}\" data-source-end=\"{end_line}\">{}</p>\n",
                 render_inlines(inlines, assets)
             ));
         }
@@ -515,23 +519,23 @@ fn render_block(
             if is_diagram_fence(info.as_deref()) {
                 let svg = render_mermaid_svg_inline(code, style, fonts);
                 out.push_str(&format!(
-                    "<figure class=\"md-diagram md-mermaid\" data-source-line=\"{line}\">{svg}</figure>\n"
+                    "<figure class=\"md-diagram md-mermaid\" data-source-line=\"{line}\" data-source-end=\"{end_line}\">{svg}</figure>\n"
                 ));
             } else {
                 out.push_str(&format!(
-                    "<pre data-source-line=\"{line}\"><code>{}</code></pre>\n",
+                    "<pre data-source-line=\"{line}\" data-source-end=\"{end_line}\"><code>{}</code></pre>\n",
                     render_code(code, info.as_deref(), style.code_line_numbers)
                 ));
             }
         }
         BlockKind::MathBlock(tex) => {
             out.push_str(&format!(
-                "<div data-source-line=\"{line}\">{}</div>\n",
+                "<div data-source-line=\"{line}\" data-source-end=\"{end_line}\">{}</div>\n",
                 math::render_math_html(tex, true)
             ));
         }
         BlockKind::BlockQuote(children) => {
-            out.push_str(&format!("<blockquote data-source-line=\"{line}\">\n"));
+            out.push_str(&format!("<blockquote data-source-line=\"{line}\" data-source-end=\"{end_line}\">\n"));
             for c in children {
                 render_block(c, doc, style, assets, fonts, heading_numbers, h_idx, out);
             }
@@ -551,7 +555,7 @@ fn render_block(
             };
             let heading = title.as_deref().unwrap_or(default_title);
             out.push_str(&format!(
-                "<div class=\"md-callout {cls}\" data-source-line=\"{line}\"><div class=\"md-callout-title\">{}</div>\n",
+                "<div class=\"md-callout {cls}\" data-source-line=\"{line}\" data-source-end=\"{end_line}\"><div class=\"md-callout-title\" data-source-line=\"{line}\" data-source-end=\"{line}\">{}</div>\n",
                 escape_html(heading)
             ));
             for c in blocks {
@@ -567,15 +571,22 @@ fn render_block(
         } => {
             if *ordered {
                 if *start == 1 {
-                    out.push_str(&format!("<ol data-source-line=\"{line}\">\n"));
+                    out.push_str(&format!("<ol data-source-line=\"{line}\" data-source-end=\"{end_line}\">\n"));
                 } else {
-                    out.push_str(&format!("<ol start=\"{start}\" data-source-line=\"{line}\">\n"));
+                    out.push_str(&format!("<ol start=\"{start}\" data-source-line=\"{line}\" data-source-end=\"{end_line}\">\n"));
                 }
             } else {
-                out.push_str(&format!("<ul data-source-line=\"{line}\">\n"));
+                out.push_str(&format!("<ul data-source-line=\"{line}\" data-source-end=\"{end_line}\">\n"));
             }
             for item in items {
-                out.push_str("<li>");
+                let item_line = doc.line_index.line_of(item.span.start);
+                let item_end = doc
+                    .line_index
+                    .line_of(item.span.end.saturating_sub(1).max(item.span.start))
+                    .max(item_line);
+                out.push_str(&format!(
+                    "<li data-source-line=\"{item_line}\" data-source-end=\"{item_end}\">"
+                ));
                 if let Some(checked) = item.checked {
                     let attr = if checked { " checked" } else { "" };
                     out.push_str(&format!("<input type=\"checkbox\" disabled{attr} /> "));
@@ -599,14 +610,15 @@ fn render_block(
             header,
             rows,
         } => {
-            out.push_str(&format!("<table data-source-line=\"{line}\"><thead><tr>"));
+            out.push_str(&format!("<table data-source-line=\"{line}\" data-source-end=\"{end_line}\"><thead><tr data-source-line=\"{line}\" data-source-end=\"{line}\">"));
             for (idx, cell) in header.iter().enumerate() {
                 let align = align_attr(alignments.get(idx).copied().unwrap_or(Alignment::None));
                 out.push_str(&format!("<th{align}>{}</th>", render_inlines(cell, assets)));
             }
             out.push_str("</tr></thead><tbody>\n");
-            for row in rows {
-                out.push_str("<tr>");
+            for (r_idx, row) in rows.iter().enumerate() {
+                let row_line = (line + 2 + r_idx).min(end_line);
+                out.push_str(&format!("<tr data-source-line=\"{row_line}\" data-source-end=\"{row_line}\">"));
                 for (idx, cell) in row.iter().enumerate() {
                     let align = align_attr(alignments.get(idx).copied().unwrap_or(Alignment::None));
                     out.push_str(&format!("<td{align}>{}</td>", render_inlines(cell, assets)));
@@ -616,10 +628,10 @@ fn render_block(
             out.push_str("</tbody></table>\n");
         }
         BlockKind::ThematicBreak => {
-            out.push_str(&format!("<hr data-source-line=\"{line}\" />\n"));
+            out.push_str(&format!("<hr data-source-line=\"{line}\" data-source-end=\"{end_line}\" />\n"));
         }
         BlockKind::PageBreak => {
-            out.push_str("<div class=\"md-pagebreak\"></div>\n");
+            out.push_str(&format!("<div class=\"md-pagebreak\" data-source-line=\"{line}\" data-source-end=\"{end_line}\"></div>\n"));
         }
         BlockKind::HtmlBlock(raw) => {
             out.push_str(raw);
@@ -868,5 +880,15 @@ mod tests {
         assert!(html.contains("<svg"));
         assert!(html.contains("API"));
         assert!(html.contains("DB"));
+    }
+
+    #[test]
+    fn emits_source_line_and_end_anchors_for_scroll_sync() {
+        let md = "# Title\n\n- item 1\n- item 2\n\n| A | B |\n|---|---|\n| 1 | 2 |\n";
+        let doc = parse(md);
+        let prev = render_preview(&doc, &DocumentStyle::default(), &TemplateVars::default(), &NoopAssetResolver);
+        assert!(prev.body_html.contains("data-source-line=\"1\" data-source-end=\"1\""));
+        assert!(prev.body_html.contains("<li data-source-line=\"3\" data-source-end=\"3\">"));
+        assert!(prev.body_html.contains("<tr data-source-line=\"8\" data-source-end=\"8\">"));
     }
 }
